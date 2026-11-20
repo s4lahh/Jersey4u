@@ -41,6 +41,14 @@ public class SecurityConfig {
                 // Allow all CORS preflight OPTIONS requests unconditionally
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
+                // Public Swagger & OpenAPI Documentation Endpoints
+                .requestMatchers(
+                    "/swagger-ui/**",
+                    "/swagger-ui.html",
+                    "/v3/api-docs/**",
+                    "/v3/api-docs.yaml"
+                ).permitAll()
+
                 // Public Authentication Endpoints
                 .requestMatchers("/api/auth/**").permitAll()
 

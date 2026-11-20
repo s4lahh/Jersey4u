@@ -73,6 +73,13 @@
             <version>1.4.10</version>
         </dependency>
 
+        <!-- SpringDoc OpenAPI 3.0 & Swagger UI (Auto-Generated Interactive API Docs) -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>2.5.0</version>
+        </dependency>
+
         <!-- Spring Boot Test Starter (JUnit 5, Mockito) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

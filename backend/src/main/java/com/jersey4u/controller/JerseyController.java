@@ -2,6 +2,8 @@ package com.jersey4u.controller;
 
 import com.jersey4u.model.Jersey;
 import com.jersey4u.service.JerseyService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -10,6 +12,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/jerseys")
+@Tag(name = "2. Jersey Catalog & Vault Inventory", description = "Public catalog browsing, league filtering, and admin inventory management")
 public class JerseyController {
 
     private final JerseyService jerseyService;
@@ -21,6 +24,7 @@ public class JerseyController {
     }
 
     // 1. GET /api/jerseys (with optional ?league=La Liga or ?search=Madrid)
+    @Operation(summary = "List all jerseys with optional filtering by league or search keyword")
     @GetMapping
     public ResponseEntity<List<Jersey>> getAllJerseys(
             @RequestParam(required = false) String league,
@@ -36,6 +40,7 @@ public class JerseyController {
     }
 
     // 2. GET /api/jerseys/{id} (e.g. /api/jerseys/1)
+    @Operation(summary = "Get single jersey details by ID")
     @GetMapping("/{id}")
     public ResponseEntity<Jersey> getJerseyById(@PathVariable Long id) {
         return jerseyService.getJerseyById(id)
@@ -44,12 +49,14 @@ public class JerseyController {
     }
 
     // 3. GET /api/jerseys/featured
+    @Operation(summary = "Get featured spotlight jerseys")
     @GetMapping("/featured")
     public ResponseEntity<List<Jersey>> getFeaturedJerseys() {
         return ResponseEntity.ok(jerseyService.getFeaturedJerseys());
     }
 
     // 4. POST /api/jerseys (Admin: Add new jersey to catalog)
+    @Operation(summary = "Admin: Add a new jersey to the vault catalog")
     @PostMapping
     public ResponseEntity<?> createJersey(@RequestBody Jersey jersey) {
         if (jersey.getName() == null || jersey.getName().trim().isEmpty()) {
@@ -69,6 +76,7 @@ public class JerseyController {
     }
 
     // 5. PUT /api/jerseys/{id} (Admin: Update existing jersey)
+    @Operation(summary = "Admin: Update existing jersey details")
     @PutMapping("/{id}")
     public ResponseEntity<?> updateJersey(@PathVariable Long id, @RequestBody Jersey jersey) {
         try {
@@ -80,6 +88,7 @@ public class JerseyController {
     }
 
     // 6. PATCH /api/jerseys/{id}/toggle-stock (Admin: Instant stock switch)
+    @Operation(summary = "Admin: Toggle live stock status (In Stock <-> Sold Out)")
     @PatchMapping("/{id}/toggle-stock")
     public ResponseEntity<?> toggleStock(@PathVariable Long id) {
         try {
@@ -91,6 +100,7 @@ public class JerseyController {
     }
 
     // 7. DELETE /api/jerseys/{id} (Admin: Remove jersey)
+    @Operation(summary = "Admin: Remove jersey from vault catalog")
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteJersey(@PathVariable Long id) {
         try {

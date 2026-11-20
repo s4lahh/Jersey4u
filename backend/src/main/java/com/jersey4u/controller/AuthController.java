@@ -5,6 +5,8 @@ import com.jersey4u.dto.LoginRequest;
 import com.jersey4u.dto.RegisterRequest;
 import com.jersey4u.model.User;
 import com.jersey4u.service.AuthService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -14,6 +16,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
+@Tag(name = "1. Authentication", description = "Customer & Admin registration, login, and profile retrieval via JWT")
 public class AuthController {
 
     private final AuthService authService;
@@ -22,6 +25,7 @@ public class AuthController {
         this.authService = authService;
     }
 
+    @Operation(summary = "Register a new customer account")
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody RegisterRequest request) {
         try {
@@ -32,6 +36,7 @@ public class AuthController {
         }
     }
 
+    @Operation(summary = "Authenticate user and issue JWT bearer token")
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest request) {
         try {
@@ -42,6 +47,7 @@ public class AuthController {
         }
     }
 
+    @Operation(summary = "Fetch current logged-in user profile")
     @GetMapping("/me")
     public ResponseEntity<?> getCurrentUser(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {

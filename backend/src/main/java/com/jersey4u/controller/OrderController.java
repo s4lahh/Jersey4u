@@ -6,6 +6,8 @@ import com.jersey4u.dto.RazorpayVerifyRequest;
 import com.jersey4u.model.CustomerOrder;
 import com.jersey4u.repository.OrderRepository;
 import com.jersey4u.service.OrderService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +17,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/orders")
+@Tag(name = "3. Orders & Payment Processing", description = "Checkout, Razorpay payment flow, order tracking, and admin fulfillment")
 public class OrderController {
 
     private final OrderService orderService;
@@ -28,6 +31,7 @@ public class OrderController {
     /**
      * POST /api/orders -> Direct COD checkout (recalculates totals server-side).
      */
+    @Operation(summary = "Place a new order (Cash on Delivery)")
     @PostMapping
     public ResponseEntity<?> createOrder(@RequestBody OrderRequest request) {
         try {
@@ -42,6 +46,7 @@ public class OrderController {
      * POST /api/orders/razorpay/create -> Creates Razorpay Test Mode order in paise
      * and stores a PENDING_PAYMENT order in MySQL.
      */
+    @Operation(summary = "Razorpay: Create gateway order for online checkout")
     @PostMapping("/razorpay/create")
     public ResponseEntity<?> createRazorpayOrder(@RequestBody OrderRequest request) {
         try {
@@ -55,6 +60,7 @@ public class OrderController {
     /**
      * POST /api/orders/{orderCode}/pay -> Initiates Razorpay payment for an existing pending order.
      */
+    @Operation(summary = "Customer: Pay for an existing unpaid pending order")
     @PostMapping("/{orderCode}/pay")
     public ResponseEntity<?> payExistingOrder(@PathVariable String orderCode) {
         try {
@@ -69,6 +75,7 @@ public class OrderController {
      * POST /api/orders/razorpay/verify -> Verifies HMAC-SHA256 signature from Razorpay
      * and promotes the MySQL order to PAID + CONFIRMED.
      */
+    @Operation(summary = "Razorpay: Verify HMAC-SHA256 signature and mark order PAID")
     @PostMapping("/razorpay/verify")
     public ResponseEntity<?> verifyRazorpayPayment(@RequestBody RazorpayVerifyRequest verifyRequest) {
         try {
@@ -82,6 +89,7 @@ public class OrderController {
     /**
      * GET /api/orders/{orderCode} -> Fetch an order receipt by order code.
      */
+    @Operation(summary = "Fetch public order receipt and tracking timeline by order code")
     @GetMapping("/{orderCode}")
     public ResponseEntity<?> getOrderByCode(@PathVariable String orderCode) {
         return orderRepository.findByOrderCode(orderCode)
@@ -93,6 +101,7 @@ public class OrderController {
     /**
      * GET /api/orders/my-orders -> Returns list of past orders for the authenticated user (JWT).
      */
+    @Operation(summary = "Customer: Get order history for authenticated user (requires JWT)")
     @GetMapping("/my-orders")
     public ResponseEntity<?> getMyOrders(org.springframework.security.core.Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
@@ -106,6 +115,7 @@ public class OrderController {
     /**
      * PATCH /api/orders/{orderCode}/status -> Admin updates order fulfillment status.
      */
+    @Operation(summary = "Admin: Update order fulfillment status (CONFIRMED -> PROCESSING -> SHIPPED -> DELIVERED)")
     @PatchMapping("/{orderCode}/status")
     public ResponseEntity<?> updateOrderStatus(
             @PathVariable String orderCode,
@@ -123,6 +133,7 @@ public class OrderController {
     /**
      * GET /api/orders -> List all orders.
      */
+    @Operation(summary = "Admin: List all customer orders in the system")
     @GetMapping
     public List<CustomerOrder> getAllOrders() {
         return orderRepository.findAll();
