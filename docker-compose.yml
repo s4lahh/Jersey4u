@@ -1,0 +1,82 @@
+version: '3.8'
+
+services:
+  # ---------------------------------------------------------------------------
+  # 1. MySQL Relational Database
+  # ---------------------------------------------------------------------------
+  mysql:
+    image: mysql:8.0
+    container_name: jersey4u-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: jersey4u_db
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3306:3306"
+    volumes:
+      - jersey4u_mysql_data:/var/lib/mysql
+    networks:
+      - jersey4u-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # 2. Spring Boot 3 Backend API
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jersey4u-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/jersey4u_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
+      DB_USERNAME: root
+      DB_PASSWORD: root
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    ports:
+      - "8081:8081"
+    networks:
+      - jersey4u-network
+
+  # ---------------------------------------------------------------------------
+  # 3. React Vite Frontend + Nginx Web Server
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: jersey4u-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+    networks:
+      - jersey4u-network
+
+# -----------------------------------------------------------------------------
+# Persistent Volumes (Preserves MySQL database data across container restarts)
+# -----------------------------------------------------------------------------
+volumes:
+  jersey4u_mysql_data:
+    driver: local
+
+# -----------------------------------------------------------------------------
+# Private Bridge Network (Enables DNS resolution: e.g., 'http://mysql:3306')
+# -----------------------------------------------------------------------------
+networks:
+  jersey4u-network:
+    driver: bridge
