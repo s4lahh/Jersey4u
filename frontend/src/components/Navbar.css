@@ -391,11 +391,56 @@
 }
 
 @media (max-width: 640px) {
+  .nav-container {
+    padding: 0.6rem 0.85rem;
+    gap: 0.5rem;
+  }
+
+  .nav-logo {
+    gap: 0.35rem;
+  }
+
+  .logo-icon {
+    font-size: 1.35rem;
+  }
+
+  .brand-name {
+    font-size: 1.15rem;
+    letter-spacing: 0.5px;
+  }
+
   .search-bar {
     display: none;
   }
 
   .vault-pill {
     display: none;
+  }
+
+  .nav-utilities {
+    gap: 0.35rem;
+  }
+
+  .utility-btn {
+    padding: 0.38rem 0.6rem;
+    font-size: 0.8rem;
+    gap: 0.25rem;
+  }
+
+  .signin-text {
+    display: none;
+  }
+
+  .cart-amount {
+    display: none;
+  }
+
+  .announcement-bar {
+    padding: 0.35rem 0.6rem;
+  }
+
+  .announcement-bar p {
+    font-size: 0.68rem;
+    letter-spacing: 0.2px;
   }
 }

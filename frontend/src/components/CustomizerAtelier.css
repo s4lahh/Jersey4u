@@ -392,3 +392,35 @@
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 640px) {
+  .atelier-section {
+    padding: 2.25rem 0.85rem 3rem;
+  }
+
+  .atelier-title {
+    font-size: 1.55rem;
+  }
+
+  .atelier-subtitle {
+    font-size: 0.85rem;
+  }
+
+  .mannequin-stage {
+    min-height: 320px;
+    padding: 1rem 0.5rem;
+  }
+
+  .jersey-canvas {
+    width: 240px;
+    height: 290px;
+  }
+
+  .atelier-controls {
+    padding: 1.25rem 0.85rem;
+  }
+
+  .control-section-title {
+    font-size: 0.85rem;
+  }
+}

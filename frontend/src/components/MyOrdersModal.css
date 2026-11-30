@@ -543,6 +543,16 @@
 }
 
 @media (max-width: 640px) {
+  .my-orders-overlay {
+    padding: 0.5rem;
+  }
+
+  .my-orders-modal {
+    padding: 1.25rem 0.85rem;
+    max-height: 94vh;
+    border-radius: 0.75rem;
+  }
+
   .tracking-meta-header {
     grid-template-columns: 1fr;
   }

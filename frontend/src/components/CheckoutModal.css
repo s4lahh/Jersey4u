@@ -531,3 +531,15 @@
     padding: 1.25rem;
   }
 }
+
+@media (max-width: 640px) {
+  .checkout-overlay {
+    padding: 0.5rem;
+  }
+
+  .checkout-modal {
+    padding: 1rem 0.75rem;
+    max-height: 94vh;
+    border-radius: 0.75rem;
+  }
+}

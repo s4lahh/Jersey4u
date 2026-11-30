@@ -268,3 +268,93 @@
   font-weight: 700;
   border: 1px dashed #cbd5e1;
 }
+
+/* Mobile 2-Column Grid Card Styling */
+@media (max-width: 640px) {
+  .vault-jersey-card {
+    border-radius: 0.65rem;
+  }
+
+  .card-media-wrapper {
+    height: 175px;
+  }
+
+  .card-league-pill {
+    top: 0.45rem;
+    left: 0.45rem;
+    font-size: 0.62rem;
+    padding: 0.15rem 0.45rem;
+  }
+
+  .card-wishlist-btn {
+    top: 0.45rem;
+    right: 0.45rem;
+    width: 28px;
+    height: 28px;
+    font-size: 0.8rem;
+  }
+
+  .card-badge-row {
+    bottom: 0.45rem;
+    left: 0.45rem;
+  }
+
+  .card-spec-chip {
+    font-size: 0.6rem;
+    padding: 0.15rem 0.4rem;
+  }
+
+  .card-content {
+    padding: 0.65rem 0.55rem;
+    gap: 0.4rem;
+  }
+
+  .card-team-kicker {
+    font-size: 0.62rem;
+  }
+
+  .card-title {
+    font-size: 0.8rem;
+    line-height: 1.25;
+    height: 2.5em;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .card-price-row {
+    gap: 0.3rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+
+  .card-current-price {
+    font-size: 1rem;
+  }
+
+  .card-original-price {
+    font-size: 0.72rem;
+  }
+
+  .card-discount-badge {
+    font-size: 0.6rem;
+    padding: 0.1rem 0.35rem;
+  }
+
+  .card-bottom-actions {
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.25rem;
+  }
+
+  .card-quick-add-btn,
+  .card-explore-btn,
+  .card-sold-out-banner {
+    padding: 0.48rem 0.4rem;
+    font-size: 0.72rem;
+    width: 100%;
+    border-radius: 0.4rem;
+    text-align: center;
+  }
+}

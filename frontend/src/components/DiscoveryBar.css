@@ -129,3 +129,65 @@
   color: #0f172a;
   font-weight: 900;
 }
+
+/* Mobile Responsiveness */
+@media (max-width: 768px) {
+  .discovery-bar-wrapper {
+    padding: 1rem 0 0.85rem;
+  }
+
+  .discovery-container {
+    padding: 0 0.85rem;
+  }
+
+  .league-pills-row {
+    margin-bottom: 0.75rem;
+  }
+
+  .league-pill {
+    padding: 0.42rem 0.85rem;
+    font-size: 0.8rem;
+  }
+
+  .clubs-sub-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+  }
+
+  .club-avatars {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 0.35rem;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 0.45rem;
+  }
+
+  .club-avatars::-webkit-scrollbar {
+    display: none;
+  }
+
+  .club-row-label {
+    white-space: nowrap;
+    font-size: 0.72rem;
+    margin-right: 0.15rem;
+  }
+
+  .club-avatar-chip {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 0.2rem 0.55rem 0.2rem 0.3rem;
+  }
+
+  .club-chip-text {
+    font-size: 0.75rem;
+  }
+
+  .catalog-meta {
+    font-size: 0.75rem;
+    align-self: flex-end;
+  }
+}

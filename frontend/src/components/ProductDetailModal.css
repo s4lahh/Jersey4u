@@ -484,3 +484,55 @@
     height: 300px;
   }
 }
+
+@media (max-width: 640px) {
+  .product-modal-backdrop {
+    padding: 0.5rem;
+  }
+
+  .product-modal-container {
+    max-height: 92vh;
+    border-radius: 0.75rem;
+  }
+
+  .modal-close-btn {
+    top: 0.75rem;
+    right: 0.75rem;
+    width: 32px;
+    height: 32px;
+    font-size: 0.95rem;
+  }
+
+  .modal-content-grid {
+    padding: 1rem 0.85rem;
+    gap: 1.25rem;
+  }
+
+  .modal-main-image-box {
+    height: 220px;
+    padding: 0.5rem;
+  }
+
+  .modal-title {
+    font-size: 1.25rem;
+  }
+
+  .modal-current-price {
+    font-size: 1.35rem;
+  }
+
+  .size-option-btn {
+    padding: 0.5rem 0.6rem;
+    font-size: 0.8rem;
+  }
+
+  .modal-add-bag-btn {
+    padding: 0.8rem;
+    font-size: 0.92rem;
+  }
+
+  .modal-customize-btn {
+    padding: 0.75rem;
+    font-size: 0.85rem;
+  }
+}
