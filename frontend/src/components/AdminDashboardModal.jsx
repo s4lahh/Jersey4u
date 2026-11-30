@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { API_BASE_URL } from '../config/api';
 import './AdminDashboardModal.css';
 
 function AdminDashboardModal({
@@ -40,7 +41,7 @@ function AdminDashboardModal({
     try {
       setOrdersLoading(true);
       setOrdersError('');
-      const res = await fetch('http://localhost:8081/api/orders', {
+      const res = await fetch(`${API_BASE_URL}/api/orders`, {
         headers: {
           Authorization: `Bearer ${authToken}`
         }
@@ -61,7 +62,7 @@ function AdminDashboardModal({
     try {
       setAdminActionError('');
       setAdminActionSuccess('');
-      const res = await fetch(`http://localhost:8081/api/jerseys/${jerseyId}/toggle-stock`, {
+      const res = await fetch(`${API_BASE_URL}/api/jerseys/${jerseyId}/toggle-stock`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -85,7 +86,7 @@ function AdminDashboardModal({
     try {
       setAdminActionError('');
       setAdminActionSuccess('');
-      const res = await fetch(`http://localhost:8081/api/jerseys/${jerseyId}`, {
+      const res = await fetch(`${API_BASE_URL}/api/jerseys/${jerseyId}`, {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${authToken}`
@@ -127,7 +128,7 @@ function AdminDashboardModal({
         featured: true
       };
 
-      const res = await fetch('http://localhost:8081/api/jerseys', {
+      const res = await fetch(`${API_BASE_URL}/api/jerseys`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -156,7 +157,7 @@ function AdminDashboardModal({
   async function handleUpdateOrderStatus(orderCode, newStatus) {
     try {
       setOrdersError('');
-      const res = await fetch(`http://localhost:8081/api/orders/${orderCode}/status`, {
+      const res = await fetch(`${API_BASE_URL}/api/orders/${orderCode}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',

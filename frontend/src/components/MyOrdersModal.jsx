@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { API_BASE_URL } from '../config/api';
 import './MyOrdersModal.css';
 
 function MyOrdersModal({
@@ -28,7 +29,7 @@ function MyOrdersModal({
       setError(null);
       setPayError('');
 
-      const response = await fetch('http://localhost:8081/api/orders/my-orders', {
+      const response = await fetch(`${API_BASE_URL}/api/orders/my-orders`, {
         headers: {
           Authorization: `Bearer ${authToken}`
         }
@@ -62,7 +63,7 @@ function MyOrdersModal({
       setPayError('');
 
       // Step 1: Create or fetch gateway order for this existing order
-      const res = await fetch(`http://localhost:8081/api/orders/${order.orderCode}/pay`, {
+      const res = await fetch(`${API_BASE_URL}/api/orders/${order.orderCode}/pay`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -94,7 +95,7 @@ function MyOrdersModal({
         handler: async function (rzpResponse) {
           try {
             // Step 3: Verify HMAC-SHA256 signature on Spring Boot backend
-            const verifyRes = await fetch('http://localhost:8081/api/orders/razorpay/verify', {
+            const verifyRes = await fetch(`${API_BASE_URL}/api/orders/razorpay/verify`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({

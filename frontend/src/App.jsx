@@ -11,6 +11,7 @@ import CheckoutModal from './components/CheckoutModal';
 import AuthModal from './components/AuthModal';
 import MyOrdersModal from './components/MyOrdersModal';
 import AdminDashboardModal from './components/AdminDashboardModal';
+import { API_BASE_URL } from './config/api';
 import './App.css';
 
 function App() {
@@ -83,7 +84,7 @@ function App() {
       setLoading(true);
       setError(null);
 
-      const response = await fetch('http://localhost:8081/api/jerseys');
+      const response = await fetch(`${API_BASE_URL}/api/jerseys`);
       if (!response.ok) {
         throw new Error(`Spring Boot returned status ${response.status}`);
       }
@@ -93,7 +94,7 @@ function App() {
     } catch (err) {
       console.error('Error fetching jerseys from backend:', err);
       setError(
-        'Unable to reach the Jersey4U Spring Boot backend on port 8081. Please ensure the server is running.'
+        `Unable to reach the Jersey4U API backend at ${API_BASE_URL}. Please ensure the server is running.`
       );
     } finally {
       setLoading(false);

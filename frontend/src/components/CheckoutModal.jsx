@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { API_BASE_URL } from '../config/api';
 import './CheckoutModal.css';
 
 function CheckoutModal({
@@ -74,7 +75,7 @@ function CheckoutModal({
 
   async function verifyRazorpayOnServer(rzpResponse) {
     try {
-      const verifyRes = await fetch('http://localhost:8081/api/orders/razorpay/verify', {
+      const verifyRes = await fetch(`${API_BASE_URL}/api/orders/razorpay/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -129,7 +130,7 @@ function CheckoutModal({
 
       if (paymentMethod === 'COD') {
         // Direct Cash on Delivery Flow
-        const response = await fetch('http://localhost:8081/api/orders', {
+        const response = await fetch(`${API_BASE_URL}/api/orders`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -151,7 +152,7 @@ function CheckoutModal({
         );
       }
 
-      const createRes = await fetch('http://localhost:8081/api/orders/razorpay/create', {
+      const createRes = await fetch(`${API_BASE_URL}/api/orders/razorpay/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -200,7 +201,7 @@ function CheckoutModal({
     } catch (err) {
       setIsSubmitting(false);
       setSubmitError(
-        err.message || 'Could not reach Spring Boot backend on port 8081. Please try again.'
+        err.message || `Could not reach backend API at ${API_BASE_URL}. Please try again.`
       );
     }
   }

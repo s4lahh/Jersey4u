@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { API_BASE_URL } from '../config/api';
 import './AuthModal.css';
 
 function AuthModal({ isOpen, onClose, onAuthSuccess }) {
@@ -51,8 +52,8 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       setLoading(true);
       const endpoint =
         activeTab === 'login'
-          ? 'http://localhost:8081/api/auth/login'
-          : 'http://localhost:8081/api/auth/register';
+          ? `${API_BASE_URL}/api/auth/login`
+          : `${API_BASE_URL}/api/auth/register`;
 
       const payload =
         activeTab === 'login'
