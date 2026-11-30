@@ -80,6 +80,12 @@
             <version>2.5.0</version>
         </dependency>
 
+        <!-- Spring Boot Mail Starter (JavaMailSender for Order Invoices & Shipping Updates) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
         <!-- Spring Boot Test Starter (JUnit 5, Mockito) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

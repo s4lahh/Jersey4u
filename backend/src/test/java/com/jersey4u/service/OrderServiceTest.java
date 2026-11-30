@@ -38,6 +38,9 @@ class OrderServiceTest {
     @Mock
     private JerseyRepository jerseyRepository;
 
+    @Mock
+    private EmailService emailService;
+
     // 2. @InjectMocks: Create real OrderService and inject the mocks into it
     @InjectMocks
     private OrderService orderService;

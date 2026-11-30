@@ -30,6 +30,7 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final JerseyRepository jerseyRepository;
+    private final EmailService emailService;
 
     @Value("${razorpay.key-id:}")
     private String razorpayKeyId;
@@ -37,9 +38,10 @@ public class OrderService {
     @Value("${razorpay.key-secret:}")
     private String razorpayKeySecret;
 
-    public OrderService(OrderRepository orderRepository, JerseyRepository jerseyRepository) {
+    public OrderService(OrderRepository orderRepository, JerseyRepository jerseyRepository, EmailService emailService) {
         this.orderRepository = orderRepository;
         this.jerseyRepository = jerseyRepository;
+        this.emailService = emailService;
     }
 
     /**
@@ -58,7 +60,9 @@ public class OrderService {
         }
 
         CustomerOrder order = buildVerifiedOrder(request, "COD", "PENDING_COD", "CONFIRMED");
-        return orderRepository.save(order);
+        CustomerOrder saved = orderRepository.save(order);
+        emailService.sendOrderConfirmationEmail(saved);
+        return saved;
     }
 
     /**
@@ -197,7 +201,9 @@ public class OrderService {
         order.setRazorpayPaymentId(verifyRequest.getRazorpayPaymentId());
         order.setRazorpaySignature(verifyRequest.getRazorpaySignature());
 
-        return orderRepository.save(order);
+        CustomerOrder saved = orderRepository.save(order);
+        emailService.sendOrderConfirmationEmail(saved);
+        return saved;
     }
 
     private CustomerOrder buildVerifiedOrder(OrderRequest request, String paymentMethod,
@@ -274,8 +280,18 @@ public class OrderService {
         }
         CustomerOrder order = orderRepository.findByOrderCode(orderCode)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderCode));
-        order.setOrderStatus(newStatus.trim().toUpperCase());
-        return orderRepository.save(order);
+        
+        String upperStatus = newStatus.trim().toUpperCase();
+        order.setOrderStatus(upperStatus);
+        CustomerOrder saved = orderRepository.save(order);
+
+        if ("SHIPPED".equals(upperStatus)) {
+            String digits = orderCode.replaceAll("\\D", "");
+            String awbNumber = "BD-IN-78" + (digits.isEmpty() ? "42026" : digits);
+            emailService.sendShippingUpdateEmail(saved, awbNumber);
+        }
+
+        return saved;
     }
 
     private BigDecimal calculateVerifiedUnitPrice(BigDecimal basePrice, OrderItemRequest itemReq) {
