@@ -91,7 +91,7 @@ public class AuthService {
         boolean delivered = emailService.sendRegistrationOtpEmail(normalizedEmail, request.getName().trim(), otpCode);
         if (!delivered) {
             throw new IllegalStateException(
-                    "Unable to deliver verification email right now. Ensure server email delivery credentials (BREVO_API_KEY and MAIL_FROM) are configured."
+                    "Verification email could not be sent right now. Please try again in a moment."
             );
         }
     }
