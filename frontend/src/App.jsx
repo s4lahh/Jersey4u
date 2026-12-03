@@ -11,13 +11,28 @@ import CheckoutModal from './components/CheckoutModal';
 import AuthModal from './components/AuthModal';
 import MyOrdersModal from './components/MyOrdersModal';
 import AdminDashboardModal from './components/AdminDashboardModal';
-import { API_BASE_URL } from './config/api';
+import { apiFetch } from './config/api';
+import { STARTER_CATALOG } from './data/starterCatalog';
 import './App.css';
 
+const CATALOG_CACHE_KEY = 'jersey4u_catalog_cache';
+
+function readCachedCatalog() {
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function App() {
-  // 1. STATE: Live Jerseys Data from Spring Boot + MySQL
-  const [jerseys, setJerseys] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // 1. STATE: Storefront Jerseys Data (instant cache + live sync)
+  const [jerseys, setJerseys] = useState(() => readCachedCatalog());
+  const [loading, setLoading] = useState(() => readCachedCatalog().length === 0);
+  const [isSyncing, setIsSyncing] = useState(true);
   const [error, setError] = useState(null);
 
   // 2. STATE: Cart Items List (persisted in localStorage)
@@ -78,26 +93,44 @@ function App() {
     localStorage.setItem('jersey4u_wishlist', JSON.stringify(wishlistItems));
   }, [wishlistItems]);
 
-  // LESSON 6: Fetch Real Kits from Spring Boot REST API
+  // Fetch official kits with instant fallback & background live refresh
   async function fetchJerseysFromVault() {
+    let fallbackTimer = null;
     try {
-      setLoading(true);
+      setIsSyncing(true);
       setError(null);
 
-      const response = await fetch(`${API_BASE_URL}/api/jerseys`);
-      if (!response.ok) {
-        throw new Error(`Spring Boot returned status ${response.status}`);
+      // If no cached kits exist and the server is waking up, show starter catalog after 2.5s
+      if (jerseys.length === 0) {
+        setLoading(true);
+        fallbackTimer = setTimeout(() => {
+          setJerseys((prev) => (prev.length > 0 ? prev : STARTER_CATALOG));
+          setLoading(false);
+        }, 2500);
       }
 
-      const data = await response.json();
-      setJerseys(data);
-    } catch (err) {
-      console.error('Error fetching jerseys from backend:', err);
-      setError(
-        `Unable to reach the Jersey4U API backend at ${API_BASE_URL}. Please ensure the server is running.`
-      );
-    } finally {
+      const data = await apiFetch('/api/jerseys', {}, { timeoutMs: 90000, retries: 2 });
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+
+      if (Array.isArray(data) && data.length > 0) {
+        setJerseys(data);
+        try {
+          localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(data));
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
       setLoading(false);
+    } catch (err) {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      console.error('Error fetching jerseys:', err);
+      setJerseys((prev) => {
+        if (prev.length > 0) return prev;
+        return STARTER_CATALOG;
+      });
+      setLoading(false);
+    } finally {
+      setIsSyncing(false);
     }
   }
 
@@ -156,6 +189,7 @@ function App() {
             team: jersey.team,
             price: unitPrice,
             imageUrl: jersey.imageUrl,
+            inStock: jersey.inStock !== false,
             size: size,
             customName,
             customNumber,
@@ -273,32 +307,45 @@ function App() {
         totalCount={filteredJerseys.length}
       />
 
-      {/* 4. Product Catalog Grid (Now powered by MySQL + Spring Boot!) */}
+      {/* 4. Product Catalog Grid */}
       <main className="catalog-wrapper" id="catalog">
         <div className="catalog-container">
           <div className="catalog-header">
             <div>
-              <span className="section-kicker">LIVE VAULT DATABASE</span>
+              <span className="section-kicker">OFFICIAL MATCHDAY COLLECTION</span>
               <h2 className="section-title">
                 {selectedLeague === 'all' ? 'All Vault Kits' : `${selectedLeague} Collection`}
               </h2>
             </div>
             <span className="results-badge">
-              {loading ? 'Syncing...' : `${filteredJerseys.length} Kits Available`}
+              {loading
+                ? 'Loading kits...'
+                : isSyncing
+                ? `${filteredJerseys.length} Kits • Updating stock`
+                : `${filteredJerseys.length} Kits Available`}
             </span>
           </div>
 
           {loading ? (
-            <div className="catalog-loading">
-              <div className="loading-spinner"></div>
-              <p>Fetching official kits from Spring Boot &amp; MySQL...</p>
+            <div className="jersey-grid" aria-label="Loading official matchday kits">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div key={n} className="skeleton-jersey-card">
+                  <div className="skeleton-media shimmer"></div>
+                  <div className="skeleton-body">
+                    <div className="skeleton-line short shimmer"></div>
+                    <div className="skeleton-line title shimmer"></div>
+                    <div className="skeleton-line price shimmer"></div>
+                    <div className="skeleton-btn shimmer"></div>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : error ? (
             <div className="catalog-error-card">
-              <h3>⚠️ Vault Connection Interrupted</h3>
-              <p>{error}</p>
+              <h3>We couldn&apos;t load the collection</h3>
+              <p>Please check your internet connection and try again.</p>
               <button type="button" className="retry-btn" onClick={fetchJerseysFromVault}>
-                🔄 Retry Connection
+                Try Again
               </button>
             </div>
           ) : filteredJerseys.length === 0 ? (
@@ -351,7 +398,7 @@ function App() {
             <span className="footer-logo">⚽ JERSEY4U</span>
             <span className="footer-tagline">THE FOOTBALL VAULT • 100% EMBROIDERED MERCHANDISE</span>
           </div>
-          <p className="footer-copy">© 2026 Jersey4U India. Built with Spring Boot 3, MySQL 8 &amp; React.</p>
+          <p className="footer-copy">© 2026 Jersey4U India. Official Matchday Kits &amp; Custom Flocking.</p>
         </div>
       </footer>
 

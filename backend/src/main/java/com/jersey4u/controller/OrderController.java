@@ -72,6 +72,20 @@ public class OrderController {
     }
 
     /**
+     * POST /api/orders/{orderCode}/convert-to-cod -> Converts a pending online order to Cash on Delivery.
+     */
+    @Operation(summary = "Customer: Convert an unpaid pending order to Cash on Delivery")
+    @PostMapping("/{orderCode}/convert-to-cod")
+    public ResponseEntity<?> convertOrderToCod(@PathVariable String orderCode) {
+        try {
+            CustomerOrder confirmedOrder = orderService.convertOrderToCod(orderCode);
+            return ResponseEntity.ok(confirmedOrder);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    /**
      * POST /api/orders/razorpay/verify -> Verifies HMAC-SHA256 signature from Razorpay
      * and promotes the MySQL order to PAID + CONFIRMED.
      */

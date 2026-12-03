@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 import './AuthModal.css';
 
 function AuthModal({ isOpen, onClose, onAuthSuccess }) {
@@ -50,27 +50,22 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
 
     try {
       setLoading(true);
-      const endpoint =
-        activeTab === 'login'
-          ? `${API_BASE_URL}/api/auth/login`
-          : `${API_BASE_URL}/api/auth/register`;
+      const endpoint = activeTab === 'login' ? '/api/auth/login' : '/api/auth/register';
 
       const payload =
         activeTab === 'login'
           ? { email: trimmedEmail, password }
           : { name: name.trim(), email: trimmedEmail, password, phone: phone.trim() };
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Authentication failed. Please check your credentials.');
-      }
+      const data = await apiFetch(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
 
       // Success! Pass auth response to parent
       if (onAuthSuccess) {
@@ -206,8 +201,7 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
 
         <div className="auth-footer">
           <p>
-            🛡️ Secured with <strong>Spring Security 6 &amp; JWT</strong>. Passwords are salted and
-            hashed with <strong>BCrypt</strong>.
+            🛡️ Your account and personal details are protected with end-to-end encryption.
           </p>
         </div>
       </div>

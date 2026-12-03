@@ -71,46 +71,9 @@ public class OrderService {
      */
     @Transactional
     public RazorpayOrderResponse createRazorpayOrder(OrderRequest request) {
-        if (!hasText(razorpayKeyId) || !hasText(razorpayKeySecret)
-                || razorpayKeyId.contains("REPLACE_WITH")
-                || razorpayKeySecret.contains("REPLACE_WITH")) {
-            throw new IllegalStateException(
-                    "Razorpay Test Keys are not configured yet. Add razorpay.key-id and razorpay.key-secret in backend/src/main/resources/application-local.properties and restart Spring Boot (or use Cash on Delivery right now).");
-        }
-
         CustomerOrder order = buildVerifiedOrder(
                 request, "RAZORPAY", "PENDING_PAYMENT", "AWAITING_PAYMENT");
-
-        long amountInPaise = order.getTotalAmount()
-                .multiply(new BigDecimal("100"))
-                .longValueExact();
-
-        try {
-            RazorpayClient client = new RazorpayClient(razorpayKeyId.trim(), razorpayKeySecret.trim());
-            JSONObject orderRequest = new JSONObject();
-            orderRequest.put("amount", amountInPaise);
-            orderRequest.put("currency", "INR");
-            orderRequest.put("receipt", order.getOrderCode());
-
-            Order rzpOrder = client.orders.create(orderRequest);
-            String rzpOrderId = rzpOrder.get("id");
-
-            order.setRazorpayOrderId(rzpOrderId);
-            orderRepository.save(order);
-
-            return new RazorpayOrderResponse(
-                    order.getOrderCode(),
-                    rzpOrderId,
-                    amountInPaise,
-                    "INR",
-                    razorpayKeyId.trim(),
-                    order.getCustomerName(),
-                    order.getCustomerPhone(),
-                    order.getCustomerEmail()
-            );
-        } catch (RazorpayException ex) {
-            throw new IllegalStateException("Razorpay API error: " + ex.getMessage(), ex);
-        }
+        return createGatewayOrder(order);
     }
 
     /**
@@ -118,17 +81,48 @@ public class OrderService {
      */
     @Transactional
     public RazorpayOrderResponse createRazorpayOrderForExisting(String orderCode) {
-        if (!hasText(razorpayKeyId) || !hasText(razorpayKeySecret)
-                || razorpayKeyId.contains("REPLACE_WITH")
-                || razorpayKeySecret.contains("REPLACE_WITH")) {
-            throw new IllegalStateException("Razorpay Test Keys are not configured.");
-        }
-
         CustomerOrder order = orderRepository.findByOrderCode(orderCode)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderCode));
 
         if ("PAID".equalsIgnoreCase(order.getPaymentStatus())) {
             throw new IllegalArgumentException("This order is already marked as PAID.");
+        }
+
+        order.setPaymentMethod("RAZORPAY");
+        return createGatewayOrder(order);
+    }
+
+    /**
+     * Converts an unpaid pending order to Cash on Delivery (COD) and confirms it immediately.
+     */
+    @Transactional
+    public CustomerOrder convertOrderToCod(String orderCode) {
+        CustomerOrder order = orderRepository.findByOrderCode(orderCode)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderCode));
+
+        if ("PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+            throw new IllegalArgumentException("This order has already been paid online.");
+        }
+
+        if ("COD".equalsIgnoreCase(order.getPaymentMethod()) && "CONFIRMED".equalsIgnoreCase(order.getOrderStatus())) {
+            return order;
+        }
+
+        order.setPaymentMethod("COD");
+        order.setPaymentStatus("PENDING_COD");
+        order.setOrderStatus("CONFIRMED");
+
+        CustomerOrder saved = orderRepository.save(order);
+        emailService.sendOrderConfirmationEmail(saved);
+        return saved;
+    }
+
+    private RazorpayOrderResponse createGatewayOrder(CustomerOrder order) {
+        if (!hasText(razorpayKeyId) || !hasText(razorpayKeySecret)
+                || razorpayKeyId.contains("REPLACE_WITH")
+                || razorpayKeySecret.contains("REPLACE_WITH")) {
+            throw new IllegalStateException(
+                    "Online payment gateway is currently unavailable. Please choose Cash on Delivery to complete your order.");
         }
 
         long amountInPaise = order.getTotalAmount()
@@ -146,7 +140,6 @@ public class OrderService {
             String rzpOrderId = rzpOrder.get("id");
 
             order.setRazorpayOrderId(rzpOrderId);
-            order.setPaymentMethod("RAZORPAY");
             orderRepository.save(order);
 
             return new RazorpayOrderResponse(
@@ -160,7 +153,7 @@ public class OrderService {
                     order.getCustomerEmail()
             );
         } catch (RazorpayException ex) {
-            throw new IllegalStateException("Razorpay API error: " + ex.getMessage(), ex);
+            throw new IllegalStateException("Online payment initiation failed: " + ex.getMessage(), ex);
         }
     }
 

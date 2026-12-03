@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 import './CheckoutModal.css';
 
 function CheckoutModal({
@@ -30,18 +30,31 @@ function CheckoutModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const [pendingOrderCode, setPendingOrderCode] = useState(null);
+  const [showCodFallback, setShowCodFallback] = useState(false);
+
+  const cartSignature = cartItems
+    .map((item) => `${item.id}-${item.size}-${item.quantity}-${item.customName || ''}-${item.customNumber || ''}`)
+    .join('|');
+
+  useEffect(() => {
+    setPendingOrderCode(null);
+    setShowCodFallback(false);
+  }, [cartSignature]);
 
   if (!isOpen) return null;
 
-  // Derived Summary Totals (mirrors Spring Boot server calculation)
+  // Derived Summary Totals
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const shippingFee = subtotal >= 999 || cartItems.length === 0 ? 0 : 99;
   const total = subtotal + shippingFee;
 
   function handleCloseAndReset() {
     setSubmitError('');
+    setShowCodFallback(false);
     if (confirmedOrder) {
       setConfirmedOrder(null);
+      setPendingOrderCode(null);
       setCustomerName('');
       setCustomerPhone('');
       setCustomerEmail('');
@@ -75,100 +88,150 @@ function CheckoutModal({
 
   async function verifyRazorpayOnServer(rzpResponse) {
     try {
-      const verifyRes = await fetch(`${API_BASE_URL}/api/orders/razorpay/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          razorpayOrderId: rzpResponse.razorpay_order_id,
-          razorpayPaymentId: rzpResponse.razorpay_payment_id,
-          razorpaySignature: rzpResponse.razorpay_signature
-        })
-      });
+      const verifiedOrder = await apiFetch(
+        '/api/orders/razorpay/verify',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            razorpayOrderId: rzpResponse.razorpay_order_id,
+            razorpayPaymentId: rzpResponse.razorpay_payment_id,
+            razorpaySignature: rzpResponse.razorpay_signature
+          })
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
 
-      const verifiedOrder = await verifyRes.json();
-      if (!verifyRes.ok) {
-        throw new Error(verifiedOrder.message || 'Payment verification failed on server.');
-      }
-
+      setPendingOrderCode(null);
+      setShowCodFallback(false);
       setConfirmedOrder(verifiedOrder);
       if (onOrderSuccess) {
         onOrderSuccess(verifiedOrder);
       }
     } catch (err) {
-      setSubmitError(err.message || 'Could not verify payment with backend.');
+      setSubmitError(err.message || 'Could not verify payment. Please try again or switch to Cash on Delivery.');
+      setShowCodFallback(true);
     } finally {
       setIsSubmitting(false);
     }
   }
 
+  async function completeViaCod(orderCodeToConvert = pendingOrderCode) {
+    setSubmitError('');
+    try {
+      setIsSubmitting(true);
+      let confirmedData;
+      if (orderCodeToConvert) {
+        confirmedData = await apiFetch(
+          `/api/orders/${orderCodeToConvert}/convert-to-cod`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' } },
+          { timeoutMs: 90000, retries: 1 }
+        );
+      } else {
+        const payload = buildOrderPayload('COD');
+        confirmedData = await apiFetch(
+          '/api/orders',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          },
+          { timeoutMs: 90000, retries: 1 }
+        );
+      }
+
+      setPendingOrderCode(null);
+      setShowCodFallback(false);
+      setConfirmedOrder(confirmedData);
+      if (onOrderSuccess) onOrderSuccess(confirmedData);
+    } catch (err) {
+      setSubmitError(err.message || 'Could not confirm your order. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function validateCheckoutForm() {
+    if (cartItems.length === 0) {
+      return 'Your bag is empty. Add a jersey before checking out.';
+    }
+    const soldOutItem = cartItems.find((item) => item.inStock === false);
+    if (soldOutItem) {
+      return `"${soldOutItem.name}" is currently sold out. Please remove it from your bag to continue.`;
+    }
+    if (!customerName.trim()) {
+      return 'Please enter your full name.';
+    }
+    if (!/^\d{10}$/.test(customerPhone.trim())) {
+      return 'Please enter a valid 10-digit Indian mobile number.';
+    }
+    if (customerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) {
+      return 'Please enter a valid email address or leave it blank.';
+    }
+    if (!shippingAddress.trim() || !city.trim()) {
+      return 'Please enter your complete street address and city.';
+    }
+    if (!/^\d{6}$/.test(pincode.trim())) {
+      return 'Please enter a valid 6-digit PIN code (e.g., 400001).';
+    }
+    return '';
+  }
+
   async function handleSubmitOrder(e) {
     e.preventDefault();
     setSubmitError('');
+    setShowCodFallback(false);
 
-    // Basic client-side guards before hitting Spring Boot
-    if (!customerName.trim()) {
-      setSubmitError('Please enter your full name.');
-      return;
-    }
-    if (!/^\d{10}$/.test(customerPhone.trim())) {
-      setSubmitError('Please enter a valid 10-digit Indian mobile number.');
-      return;
-    }
-    if (!shippingAddress.trim() || !city.trim()) {
-      setSubmitError('Please enter your complete street address and city.');
-      return;
-    }
-    if (!/^\d{6}$/.test(pincode.trim())) {
-      setSubmitError('Please enter a valid 6-digit PIN code (e.g., 400001).');
+    const validationError = validateCheckoutForm();
+    if (validationError) {
+      setSubmitError(validationError);
       return;
     }
 
-    const payload = buildOrderPayload(paymentMethod);
+    if (paymentMethod === 'COD') {
+      await completeViaCod(pendingOrderCode);
+      return;
+    }
+
+    const payload = buildOrderPayload('RAZORPAY');
 
     try {
       setIsSubmitting(true);
 
-      if (paymentMethod === 'COD') {
-        // Direct Cash on Delivery Flow
-        const response = await fetch(`${API_BASE_URL}/api/orders`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.message || `Order rejected with status ${response.status}`);
-        }
-        setConfirmedOrder(data);
-        if (onOrderSuccess) onOrderSuccess(data);
-        setIsSubmitting(false);
-        return;
-      }
-
-      // Razorpay Step 1: Create Razorpay Order on Spring Boot Backend (amount in Paise)
       if (!window.Razorpay) {
+        setShowCodFallback(true);
         throw new Error(
-          'Razorpay SDK failed to load. Please check your internet connection and refresh.'
+          'Online payment window could not load (check ad-blockers/browser shields), or switch to Cash on Delivery below.'
         );
       }
 
-      const createRes = await fetch(`${API_BASE_URL}/api/orders/razorpay/create`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const rzpOrderData = await createRes.json();
-      if (!createRes.ok) {
-        throw new Error(rzpOrderData.message || 'Could not initiate Razorpay order.');
+      // Reuse pending order if user is retrying in the same session
+      const rzpOrderData = pendingOrderCode
+        ? await apiFetch(
+            `/api/orders/${pendingOrderCode}/pay`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' } },
+            { timeoutMs: 90000, retries: 1 }
+          )
+        : await apiFetch(
+            '/api/orders/razorpay/create',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            },
+            { timeoutMs: 90000, retries: 1 }
+          );
+
+      if (rzpOrderData?.orderCode) {
+        setPendingOrderCode(rzpOrderData.orderCode);
       }
 
-      // Razorpay Step 2: Launch Official Razorpay Checkout Popup
       const options = {
         key: rzpOrderData.keyId,
         amount: rzpOrderData.amountInPaise,
         currency: rzpOrderData.currency,
-        name: 'Jersey4U — The Football Vault',
-        description: `Matchday Order ${rzpOrderData.orderCode}`,
+        name: 'Jersey4U',
+        description: `Order ${rzpOrderData.orderCode}`,
         order_id: rzpOrderData.razorpayOrderId,
         prefill: {
           name: rzpOrderData.customerName,
@@ -179,13 +242,15 @@ function CheckoutModal({
           color: '#0f172a'
         },
         handler: async function (rzpResponse) {
-          // Razorpay Step 3: Verify HMAC-SHA256 signature on Spring Boot
           await verifyRazorpayOnServer(rzpResponse);
         },
         modal: {
           ondismiss: function () {
             setIsSubmitting(false);
-            setSubmitError('Payment popup closed before completion. You can try again anytime.');
+            setShowCodFallback(true);
+            setSubmitError(
+              'Payment window closed before completion. You can retry online payment or confirm instantly with Cash on Delivery below.'
+            );
           }
         }
       };
@@ -193,15 +258,18 @@ function CheckoutModal({
       const razorpayPopup = new window.Razorpay(options);
       razorpayPopup.on('payment.failed', function (failure) {
         setIsSubmitting(false);
+        setShowCodFallback(true);
+        const reason = failure.error?.description || 'Payment could not be completed in the gateway.';
         setSubmitError(
-          failure.error?.description || 'Payment failed in Razorpay Test Mode. Please try again.'
+          `${reason} If browser privacy shields or test gateway settings block online payment, you can complete your order right away with Cash on Delivery.`
         );
       });
       razorpayPopup.open();
     } catch (err) {
       setIsSubmitting(false);
+      setShowCodFallback(true);
       setSubmitError(
-        err.message || `Could not reach backend API at ${API_BASE_URL}. Please try again.`
+        err.message || 'Unable to start online payment right now. You can switch to Cash on Delivery below.'
       );
     }
   }
@@ -222,7 +290,7 @@ function CheckoutModal({
           /* ORDER CONFIRMED RECEIPT VIEW */
           <div className="order-success-view">
             <div className="success-check-circle">✓</div>
-            <span className="success-kicker">VERIFIED &amp; SAVED TO MYSQL VAULT</span>
+            <span className="success-kicker">ORDER CONFIRMED</span>
             <h2 className="success-title">Order Confirmed!</h2>
             <p className="success-subtitle">
               Thank you, <strong>{confirmedOrder.customerName}</strong>! Your official matchday kits
@@ -287,7 +355,7 @@ function CheckoutModal({
 
               <div className="receipt-totals">
                 <div className="receipt-total-row">
-                  <span>Server-Verified Subtotal</span>
+                  <span>Subtotal</span>
                   <span>₹{Number(confirmedOrder.subtotalAmount)}</span>
                 </div>
                 <div className="receipt-total-row">
@@ -318,13 +386,28 @@ function CheckoutModal({
           <div className="checkout-layout">
             <div className="checkout-form-column">
               <div className="checkout-header">
-                <span className="checkout-kicker">RAZORPAY TEST MODE CHECKOUT</span>
+                <span className="checkout-kicker">SECURE EXPRESS CHECKOUT</span>
                 <h2 className="checkout-title">Shipping &amp; Payment</h2>
               </div>
 
               {submitError && (
                 <div className="checkout-error-banner">
-                  ⚠️ {submitError}
+                  <span>⚠️ {submitError}</span>
+                  {showCodFallback && (
+                    <button
+                      type="button"
+                      className="checkout-recovery-btn"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setPaymentMethod('COD');
+                        completeViaCod(pendingOrderCode);
+                      }}
+                    >
+                      {isSubmitting
+                        ? 'Confirming COD Order...'
+                        : '📦 Complete Order via Cash on Delivery →'}
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -436,8 +519,7 @@ function CheckoutModal({
                   {paymentMethod === 'RAZORPAY' && (
                     <div className="upi-box">
                       <span className="sim-note">
-                        🔒 Opens the official Razorpay Test Mode popup with HMAC-SHA256 backend
-                        signature verification (zero real money charged).
+                        🔒 Pay securely via UPI, GPay, Credit/Debit Cards, or NetBanking.
                       </span>
                     </div>
                   )}
@@ -497,14 +579,16 @@ function CheckoutModal({
                 disabled={isSubmitting || cartItems.length === 0}
               >
                 {isSubmitting
-                  ? 'CONNECTING TO RAZORPAY...'
+                  ? paymentMethod === 'COD'
+                    ? 'PLACING ORDER...'
+                    : 'OPENING PAYMENT GATEWAY...'
                   : paymentMethod === 'COD'
                   ? `CONFIRM COD ORDER • ₹${total}`
-                  : `PAY ₹${total} WITH RAZORPAY ⚡`}
+                  : `PAY ₹${total} ONLINE ⚡`}
               </button>
 
               <p className="checkout-security-note">
-                🛡️ Prices are recalculated in paise from MySQL &amp; verified via HMAC-SHA256.
+                🛡️ 100% Secure Checkout • Encrypted Payment Processing
               </p>
             </div>
           </div>

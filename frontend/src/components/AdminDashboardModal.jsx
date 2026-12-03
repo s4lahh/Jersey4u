@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 import './AdminDashboardModal.css';
 
 function AdminDashboardModal({
@@ -41,16 +41,16 @@ function AdminDashboardModal({
     try {
       setOrdersLoading(true);
       setOrdersError('');
-      const res = await fetch(`${API_BASE_URL}/api/orders`, {
-        headers: {
-          Authorization: `Bearer ${authToken}`
-        }
-      });
-      if (!res.ok) {
-        throw new Error(`Failed to load orders (${res.status} ${res.statusText})`);
-      }
-      const data = await res.json();
-      setOrders(data);
+      const data = await apiFetch(
+        '/api/orders',
+        {
+          headers: {
+            Authorization: `Bearer ${authToken}`
+          }
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
+      setOrders(data || []);
     } catch (err) {
       setOrdersError(err.message || 'Unable to fetch orders.');
     } finally {
@@ -62,16 +62,13 @@ function AdminDashboardModal({
     try {
       setAdminActionError('');
       setAdminActionSuccess('');
-      const res = await fetch(`${API_BASE_URL}/api/jerseys/${jerseyId}/toggle-stock`, {
+      await apiFetch(`/api/jerseys/${jerseyId}/toggle-stock`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${authToken}`
         }
       });
-      if (!res.ok) {
-        throw new Error('Failed to toggle stock status.');
-      }
       setAdminActionSuccess('Stock status updated successfully!');
       if (onRefreshJerseys) onRefreshJerseys();
     } catch (err) {
@@ -80,22 +77,19 @@ function AdminDashboardModal({
   }
 
   async function handleDeleteJersey(jerseyId, jerseyName) {
-    if (!window.confirm(`Are you sure you want to delete "${jerseyName}" from the vault?`)) {
+    if (!window.confirm(`Are you sure you want to delete "${jerseyName}" from the catalog?`)) {
       return;
     }
     try {
       setAdminActionError('');
       setAdminActionSuccess('');
-      const res = await fetch(`${API_BASE_URL}/api/jerseys/${jerseyId}`, {
+      await apiFetch(`/api/jerseys/${jerseyId}`, {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${authToken}`
         }
       });
-      if (!res.ok) {
-        throw new Error('Failed to delete jersey.');
-      }
-      setAdminActionSuccess(`"${jerseyName}" removed from vault.`);
+      setAdminActionSuccess(`"${jerseyName}" removed from catalog.`);
       if (onRefreshJerseys) onRefreshJerseys();
     } catch (err) {
       setAdminActionError(err.message || 'Could not delete jersey.');
@@ -128,7 +122,7 @@ function AdminDashboardModal({
         featured: true
       };
 
-      const res = await fetch(`${API_BASE_URL}/api/jerseys`, {
+      await apiFetch('/api/jerseys', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -137,12 +131,7 @@ function AdminDashboardModal({
         body: JSON.stringify(payload)
       });
 
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.message || 'Failed to create new jersey.');
-      }
-
-      setAdminActionSuccess(`✨ "${newJerseyName}" added to the vault catalog!`);
+      setAdminActionSuccess(`✨ "${newJerseyName}" added to the catalog!`);
       setShowAddForm(false);
       setNewJerseyName('');
       setNewJerseyDescription('');
@@ -157,7 +146,7 @@ function AdminDashboardModal({
   async function handleUpdateOrderStatus(orderCode, newStatus) {
     try {
       setOrdersError('');
-      const res = await fetch(`${API_BASE_URL}/api/orders/${orderCode}/status`, {
+      await apiFetch(`/api/orders/${orderCode}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -165,9 +154,6 @@ function AdminDashboardModal({
         },
         body: JSON.stringify({ status: newStatus })
       });
-      if (!res.ok) {
-        throw new Error('Failed to update order status.');
-      }
       // Refresh admin orders list
       await fetchAdminOrders();
     } catch (err) {
@@ -242,7 +228,7 @@ function AdminDashboardModal({
           <div className="admin-inventory-section">
             <div className="inventory-actions-bar">
               <span className="inventory-summary-text">
-                Showing <strong>{jerseys.length}</strong> active kits in MySQL
+                Showing <strong>{jerseys.length}</strong> active kits in catalog
               </span>
               <button
                 type="button"
@@ -256,7 +242,7 @@ function AdminDashboardModal({
             {/* Add New Jersey Drawer / Form */}
             {showAddForm && (
               <form onSubmit={handleAddJerseySubmit} className="add-jersey-form">
-                <h4 className="form-legend">Add New Kit to MySQL Database</h4>
+                <h4 className="form-legend">Add New Kit to Store Catalog</h4>
 
                 <div className="form-row-2">
                   <div className="form-input-group">
@@ -347,7 +333,7 @@ function AdminDashboardModal({
                   className="submit-jersey-btn"
                   disabled={isAddingJersey}
                 >
-                  {isAddingJersey ? 'SAVING TO MYSQL...' : 'SAVE & PUBLISH TO STOREFRONT ⚡'}
+                  {isAddingJersey ? 'SAVING KIT...' : 'SAVE & PUBLISH TO STOREFRONT ⚡'}
                 </button>
               </form>
             )}
@@ -425,7 +411,7 @@ function AdminDashboardModal({
             {ordersLoading ? (
               <div className="admin-loading">
                 <div className="loading-spinner"></div>
-                <p>Loading all orders from MySQL database...</p>
+                <p>Loading customer orders...</p>
               </div>
             ) : orders.length === 0 ? (
               <div className="admin-empty">

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 import './MyOrdersModal.css';
 
 function MyOrdersModal({
@@ -29,18 +29,16 @@ function MyOrdersModal({
       setError(null);
       setPayError('');
 
-      const response = await fetch(`${API_BASE_URL}/api/orders/my-orders`, {
-        headers: {
-          Authorization: `Bearer ${authToken}`
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to load orders (${response.status})`);
-      }
-
-      const data = await response.json();
-      setOrders(data);
+      const data = await apiFetch(
+        '/api/orders/my-orders',
+        {
+          headers: {
+            Authorization: `Bearer ${authToken}`
+          }
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
+      setOrders(data || []);
       // Automatically expand tracking for the most recent order
       if (data && data.length > 0 && !activeTrackingCode) {
         setActiveTrackingCode(data[0].orderCode);
@@ -63,25 +61,24 @@ function MyOrdersModal({
       setPayError('');
 
       // Step 1: Create or fetch gateway order for this existing order
-      const res = await fetch(`${API_BASE_URL}/api/orders/${order.orderCode}/pay`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`
-        }
-      });
-
-      const rzpData = await res.json();
-      if (!res.ok) {
-        throw new Error(rzpData.message || 'Unable to initiate payment.');
-      }
+      const rzpData = await apiFetch(
+        `/api/orders/${order.orderCode}/pay`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`
+          }
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
 
       // Step 2: Launch official Razorpay Checkout popup
       const options = {
         key: rzpData.keyId,
         amount: rzpData.amountInPaise,
         currency: rzpData.currency || 'INR',
-        name: 'Jersey4U — The Football Vault',
+        name: 'Jersey4U',
         description: `Payment for Order ${order.orderCode}`,
         order_id: rzpData.razorpayOrderId,
         prefill: {
@@ -94,21 +91,20 @@ function MyOrdersModal({
         },
         handler: async function (rzpResponse) {
           try {
-            // Step 3: Verify HMAC-SHA256 signature on Spring Boot backend
-            const verifyRes = await fetch(`${API_BASE_URL}/api/orders/razorpay/verify`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                razorpayOrderId: rzpResponse.razorpay_order_id,
-                razorpayPaymentId: rzpResponse.razorpay_payment_id,
-                razorpaySignature: rzpResponse.razorpay_signature
-              })
-            });
-
-            if (!verifyRes.ok) {
-              const errData = await verifyRes.json();
-              throw new Error(errData.message || 'Payment signature verification failed.');
-            }
+            // Step 3: Verify payment signature on backend
+            await apiFetch(
+              '/api/orders/razorpay/verify',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  razorpayOrderId: rzpResponse.razorpay_order_id,
+                  razorpayPaymentId: rzpResponse.razorpay_payment_id,
+                  razorpaySignature: rzpResponse.razorpay_signature
+                })
+              },
+              { timeoutMs: 60000, retries: 1 }
+            );
 
             // Successfully paid! Refresh orders list live
             await fetchMyOrders();
@@ -212,7 +208,7 @@ function MyOrdersModal({
         </button>
 
         <div className="orders-header">
-          <span className="orders-kicker">AUTHENTICATED • SPRING SECURITY 6</span>
+          <span className="orders-kicker">VERIFIED ACCOUNT</span>
           <h3 className="orders-title">My Matchday Orders</h3>
           <p className="orders-subtitle">
             Order history, live tracking, and single-click payment for <strong>{user?.name || user?.email}</strong>
@@ -228,7 +224,7 @@ function MyOrdersModal({
         {loading ? (
           <div className="orders-loading">
             <div className="loading-spinner"></div>
-            <p>Fetching verified order receipts from MySQL...</p>
+            <p>Loading your order history...</p>
           </div>
         ) : error ? (
           <div className="orders-error">
@@ -353,7 +349,7 @@ function MyOrdersModal({
                             </div>
                             <div className="step-content">
                               <span className="step-title">Order Confirmed</span>
-                              <span className="step-sub">Verified &amp; logged in MySQL Vault</span>
+                              <span className="step-sub">Order received &amp; verified</span>
                             </div>
                           </div>
 

@@ -218,4 +218,25 @@ class OrderServiceTest {
         assertEquals("SHIPPED", updated.getOrderStatus());
         verify(orderRepository, times(1)).save(order);
     }
+
+    @Test
+    @DisplayName("Should convert pending online order to confirmed COD order without duplicating")
+    void testConvertOrderToCod_Success() {
+        CustomerOrder pendingOrder = new CustomerOrder();
+        pendingOrder.setOrderCode("J4U-2026-99112");
+        pendingOrder.setPaymentMethod("RAZORPAY");
+        pendingOrder.setPaymentStatus("PENDING_PAYMENT");
+        pendingOrder.setOrderStatus("AWAITING_PAYMENT");
+
+        when(orderRepository.findByOrderCode("J4U-2026-99112")).thenReturn(Optional.of(pendingOrder));
+        when(orderRepository.save(any(CustomerOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CustomerOrder converted = orderService.convertOrderToCod("J4U-2026-99112");
+
+        assertEquals("COD", converted.getPaymentMethod());
+        assertEquals("PENDING_COD", converted.getPaymentStatus());
+        assertEquals("CONFIRMED", converted.getOrderStatus());
+        verify(orderRepository, times(1)).save(pendingOrder);
+        verify(emailService, times(1)).sendOrderConfirmationEmail(pendingOrder);
+    }
 }
