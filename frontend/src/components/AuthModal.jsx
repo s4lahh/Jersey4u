@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../config/api';
 import './AuthModal.css';
 
@@ -17,9 +17,46 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [otpInfoMessage, setOtpInfoMessage] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  // Status State
-  const [loading, setLoading] = useState(false);
+  // Scoped Action State: 'idle' | 'login' | 'send-otp' | 'verify-otp'
+  const [activeAction, setActiveAction] = useState('idle');
+  const [slowNotice, setSlowNotice] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  const abortControllerRef = useRef(null);
+
+  const isBusy = activeAction !== 'idle';
+
+  function cancelInFlightRequest() {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setActiveAction('idle');
+    setSlowNotice(false);
+  }
+
+  // Always start clean when opening or closing the modal
+  useEffect(() => {
+    if (isOpen) {
+      setActiveAction('idle');
+      setSlowNotice(false);
+      setErrorMessage('');
+      // Pre-warm backend silently while user types credentials
+      apiFetch('/api/health', {}, { timeoutMs: 25000, retries: 0 }).catch(() => {});
+    } else {
+      cancelInFlightRequest();
+    }
+  }, [isOpen]);
+
+  // Show gentle status hint only if a request takes longer than 2.5 seconds (e.g. cold server wake-up)
+  useEffect(() => {
+    if (!isBusy) {
+      setSlowNotice(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowNotice(true), 2500);
+    return () => clearTimeout(timer);
+  }, [isBusy]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -30,6 +67,7 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   if (!isOpen) return null;
 
   function resetForm() {
+    cancelInFlightRequest();
     setName('');
     setEmail('');
     setPassword('');
@@ -44,6 +82,16 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   function handleClose() {
     resetForm();
     onClose();
+  }
+
+  function handleSwitchTab(nextTab) {
+    if (nextTab === activeTab) return;
+    cancelInFlightRequest();
+    setActiveTab(nextTab);
+    setOtpStep(false);
+    setOtpCode('');
+    setOtpInfoMessage('');
+    setErrorMessage('');
   }
 
   async function requestRegistrationOtp() {
@@ -61,14 +109,19 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       return;
     }
 
+    cancelInFlightRequest();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      setLoading(true);
+      setActiveAction('send-otp');
       setErrorMessage('');
       const res = await apiFetch(
         '/api/auth/send-otp',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             name: name.trim(),
             email: trimmedEmail,
@@ -76,16 +129,20 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             phone: phone.trim()
           })
         },
-        { timeoutMs: 60000, retries: 1 }
+        { timeoutMs: 35000, retries: 1 }
       );
       setOtpStep(true);
       setOtpCode('');
       setOtpInfoMessage(res?.message || `Verification code sent to ${trimmedEmail}`);
       setResendCooldown(30);
     } catch (err) {
+      if (err.name === 'AbortError' || controller.signal.aborted) return;
       setErrorMessage(err.message || 'Unable to send verification code. Please try again.');
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setActiveAction('idle');
+      }
     }
   }
 
@@ -107,26 +164,35 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         return;
       }
 
+      cancelInFlightRequest();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       try {
-        setLoading(true);
+        setActiveAction('verify-otp');
         const data = await apiFetch(
           '/api/auth/verify-otp',
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
             body: JSON.stringify({
               email: trimmedEmail,
               otp: cleanedOtp
             })
           },
-          { timeoutMs: 60000, retries: 1 }
+          { timeoutMs: 35000, retries: 1 }
         );
         if (onAuthSuccess) onAuthSuccess(data);
         handleClose();
       } catch (err) {
+        if (err.name === 'AbortError' || controller.signal.aborted) return;
         setErrorMessage(err.message || 'Verification failed. Please check the code and try again.');
       } finally {
-        setLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setActiveAction('idle');
+        }
       }
       return;
     }
@@ -141,16 +207,21 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       return;
     }
 
+    cancelInFlightRequest();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      setLoading(true);
+      setActiveAction('login');
       const data = await apiFetch(
         '/api/auth/login',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({ email: trimmedEmail, password })
         },
-        { timeoutMs: 60000, retries: 1 }
+        { timeoutMs: 35000, retries: 1 }
       );
 
       if (onAuthSuccess) {
@@ -158,9 +229,13 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       }
       handleClose();
     } catch (err) {
-      setErrorMessage(err.message || 'Unable to connect to authentication service.');
+      if (err.name === 'AbortError' || controller.signal.aborted) return;
+      setErrorMessage(err.message || 'Unable to sign in right now. Please try again.');
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setActiveAction('idle');
+      }
     }
   }
 
@@ -199,22 +274,14 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           <button
             type="button"
             className={`auth-tab ${activeTab === 'login' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('login');
-              setOtpStep(false);
-              setOtpInfoMessage('');
-              setErrorMessage('');
-            }}
+            onClick={() => handleSwitchTab('login')}
           >
             Sign In
           </button>
           <button
             type="button"
             className={`auth-tab ${activeTab === 'register' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('register');
-              setErrorMessage('');
-            }}
+            onClick={() => handleSwitchTab('register')}
           >
             Create Account
           </button>
@@ -223,6 +290,12 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         {errorMessage && (
           <div className="auth-error-banner">
             ⚠️ {errorMessage}
+          </div>
+        )}
+
+        {slowNotice && isBusy && (
+          <div className="auth-info-banner">
+            ⏳ Connecting to store server, almost ready...
           </div>
         )}
 
@@ -254,16 +327,16 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
               <button
                 type="submit"
                 className="auth-submit-btn"
-                disabled={loading}
+                disabled={isBusy}
               >
-                {loading ? 'VERIFYING CODE...' : 'VERIFY & CREATE ACCOUNT ✓'}
+                {activeAction === 'verify-otp' ? 'VERIFYING CODE...' : 'VERIFY & CREATE ACCOUNT ✓'}
               </button>
 
               <div className="otp-actions-row">
                 <button
                   type="button"
                   className="otp-secondary-btn"
-                  disabled={loading || resendCooldown > 0}
+                  disabled={isBusy || resendCooldown > 0}
                   onClick={requestRegistrationOtp}
                 >
                   {resendCooldown > 0 ? `Resend Code (${resendCooldown}s)` : 'Resend Code'}
@@ -271,8 +344,9 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                 <button
                   type="button"
                   className="otp-secondary-btn"
-                  disabled={loading}
+                  disabled={isBusy}
                   onClick={() => {
+                    cancelInFlightRequest();
                     setOtpStep(false);
                     setOtpCode('');
                     setErrorMessage('');
@@ -339,14 +413,14 @@ function AuthModal({ isOpen, onClose, onAuthSuccess }) {
               <button
                 type="submit"
                 className="auth-submit-btn"
-                disabled={loading}
+                disabled={isBusy}
               >
-                {loading
-                  ? activeTab === 'login'
+                {activeTab === 'login'
+                  ? activeAction === 'login'
                     ? 'SIGNING IN...'
-                    : 'SENDING VERIFICATION CODE...'
-                  : activeTab === 'login'
-                  ? 'SIGN IN TO VAULT ⚡'
+                    : 'SIGN IN TO VAULT ⚡'
+                  : activeAction === 'send-otp'
+                  ? 'SENDING VERIFICATION CODE...'
                   : 'SEND EMAIL OTP & CONTINUE ⚡'}
               </button>
             </>

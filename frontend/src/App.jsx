@@ -135,8 +135,13 @@ function App() {
   }
 
   // Empty dependency array [] -> runs ONLY ONCE when App mounts!
+  // Also periodically keeps active cloud session warm while user browses.
   useEffect(() => {
     fetchJerseysFromVault();
+    const keepWarmTimer = setInterval(() => {
+      apiFetch('/api/health', {}, { timeoutMs: 15000, retries: 0 }).catch(() => {});
+    }, 4 * 60 * 1000);
+    return () => clearInterval(keepWarmTimer);
   }, []);
 
   // Client-side filtering by league/club AND live search query
