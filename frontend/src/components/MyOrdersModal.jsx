@@ -74,6 +74,7 @@ function MyOrdersModal({
       );
 
       // Step 2: Launch official Razorpay Checkout popup
+      const isTestModeKey = typeof rzpData.keyId === 'string' && rzpData.keyId.startsWith('rzp_test_');
       const options = {
         key: rzpData.keyId,
         amount: rzpData.amountInPaise,
@@ -81,10 +82,11 @@ function MyOrdersModal({
         name: 'Jersey4U',
         description: `Payment for Order ${order.orderCode}`,
         order_id: rzpData.razorpayOrderId,
+        remember_customer: false,
         prefill: {
           name: rzpData.customerName || user?.name || '',
           email: rzpData.customerEmail || user?.email || '',
-          contact: rzpData.customerPhone || user?.phone || ''
+          contact: isTestModeKey ? '9876543210' : (rzpData.customerPhone || user?.phone || '')
         },
         theme: {
           color: '#0f172a'

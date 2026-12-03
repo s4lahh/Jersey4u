@@ -226,6 +226,7 @@ function CheckoutModal({
         setPendingOrderCode(rzpOrderData.orderCode);
       }
 
+      const isTestModeKey = typeof rzpOrderData.keyId === 'string' && rzpOrderData.keyId.startsWith('rzp_test_');
       const options = {
         key: rzpOrderData.keyId,
         amount: rzpOrderData.amountInPaise,
@@ -233,10 +234,12 @@ function CheckoutModal({
         name: 'Jersey4U',
         description: `Order ${rzpOrderData.orderCode}`,
         order_id: rzpOrderData.razorpayOrderId,
+        remember_customer: false,
         prefill: {
           name: rzpOrderData.customerName,
           email: rzpOrderData.customerEmail || 'customer@jersey4u.in',
-          contact: rzpOrderData.customerPhone
+          // In Razorpay Test Mode, avoid binding to a personal consumer profile with saved real bank accounts
+          contact: isTestModeKey ? '9876543210' : rzpOrderData.customerPhone
         },
         theme: {
           color: '#0f172a'
