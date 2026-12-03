@@ -3,6 +3,7 @@ package com.jersey4u.controller;
 import com.jersey4u.dto.AuthResponse;
 import com.jersey4u.dto.LoginRequest;
 import com.jersey4u.dto.RegisterRequest;
+import com.jersey4u.dto.VerifyOtpRequest;
 import com.jersey4u.model.User;
 import com.jersey4u.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -16,7 +17,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
-@Tag(name = "1. Authentication", description = "Customer & Admin registration, login, and profile retrieval via JWT")
+@Tag(name = "1. Authentication", description = "Customer OTP verification, registration, login, and profile retrieval via JWT")
 public class AuthController {
 
     private final AuthService authService;
@@ -25,11 +26,26 @@ public class AuthController {
         this.authService = authService;
     }
 
-    @Operation(summary = "Register a new customer account")
-    @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody RegisterRequest request) {
+    @Operation(summary = "Send 6-digit email verification OTP before creating customer account")
+    @PostMapping("/send-otp")
+    public ResponseEntity<?> sendRegistrationOtp(@RequestBody RegisterRequest request) {
         try {
-            AuthResponse response = authService.register(request);
+            authService.sendRegistrationOtp(request);
+            return ResponseEntity.ok(Map.of(
+                    "message", "Verification code sent to " + request.getEmail().trim().toLowerCase()
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @Operation(summary = "Verify 6-digit email OTP and create customer account")
+    @PostMapping("/verify-otp")
+    public ResponseEntity<?> verifyRegistrationOtp(@RequestBody VerifyOtpRequest request) {
+        try {
+            AuthResponse response = authService.verifyRegistrationOtp(request);
             return ResponseEntity.status(HttpStatus.CREATED).body(response);
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));

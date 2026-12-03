@@ -597,3 +597,101 @@
   font-weight: 600;
   text-align: center;
 }
+
+.orders-action-success-banner {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  padding: 0.75rem 1rem;
+  border-radius: 0.55rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  margin-bottom: 1rem;
+}
+
+.order-badge.status.cancelled {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.order-badge.method.refunded {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.order-refund-banner {
+  margin-top: 0.85rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  border-radius: 0.55rem;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.order-refund-banner.refunded {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.customer-order-actions-row {
+  margin-top: 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.cancel-order-btn {
+  background: #ffffff;
+  border: 1px solid #fca5a5;
+  color: #b91c1c;
+  border-radius: 0.48rem;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cancel-order-btn:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+
+.confirm-received-btn {
+  background: #16a34a;
+  border: none;
+  color: #ffffff;
+  border-radius: 0.48rem;
+  padding: 0.55rem 1rem;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.confirm-received-btn:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.cancel-order-btn:disabled,
+.confirm-received-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.received-confirmed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #166534;
+  border-radius: 9999px;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+}

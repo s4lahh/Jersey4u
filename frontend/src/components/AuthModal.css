@@ -125,6 +125,49 @@
   margin-bottom: 1rem;
 }
 
+.auth-info-banner {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.otp-code-input {
+  text-align: center;
+  font-family: monospace;
+  font-size: 1.5rem !important;
+  font-weight: 900;
+  letter-spacing: 0.55rem;
+  padding: 0.75rem !important;
+}
+
+.otp-actions-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+.otp-secondary-btn {
+  background: transparent;
+  border: none;
+  color: #2563eb;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0.25rem 0.35rem;
+}
+
+.otp-secondary-btn:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;

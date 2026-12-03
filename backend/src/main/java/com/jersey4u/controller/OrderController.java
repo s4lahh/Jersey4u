@@ -127,6 +127,48 @@ public class OrderController {
     }
 
     /**
+     * POST /api/orders/{orderCode}/cancel -> Customer cancels order before shipping & initiates refund if paid.
+     */
+    @Operation(summary = "Customer: Cancel order before shipping and initiate refund if paid")
+    @PostMapping("/{orderCode}/cancel")
+    public ResponseEntity<?> cancelOrder(
+            @PathVariable String orderCode,
+            org.springframework.security.core.Authentication authentication
+    ) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", "Please sign in to cancel an order."));
+        }
+        try {
+            boolean isAdmin = authentication.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+            CustomerOrder cancelled = orderService.cancelOrderByCustomer(orderCode, authentication.getName(), isAdmin);
+            return ResponseEntity.ok(cancelled);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    /**
+     * POST /api/orders/{orderCode}/confirm-received -> Customer marks shipped/delivered order as received.
+     */
+    @Operation(summary = "Customer: Confirm receipt of delivered order")
+    @PostMapping("/{orderCode}/confirm-received")
+    public ResponseEntity<?> confirmOrderReceived(
+            @PathVariable String orderCode,
+            org.springframework.security.core.Authentication authentication
+    ) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", "Please sign in to confirm delivery."));
+        }
+        try {
+            CustomerOrder updated = orderService.confirmOrderReceived(orderCode, authentication.getName());
+            return ResponseEntity.ok(updated);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    /**
      * PATCH /api/orders/{orderCode}/status -> Admin updates order fulfillment status.
      */
     @Operation(summary = "Admin: Update order fulfillment status (CONFIRMED -> PROCESSING -> SHIPPED -> DELIVERED)")
@@ -145,11 +187,11 @@ public class OrderController {
     }
 
     /**
-     * GET /api/orders -> List all orders.
+     * GET /api/orders -> List all orders (newest first).
      */
-    @Operation(summary = "Admin: List all customer orders in the system")
+    @Operation(summary = "Admin: List all customer orders newest first")
     @GetMapping
     public List<CustomerOrder> getAllOrders() {
-        return orderRepository.findAll();
+        return orderRepository.findAllByOrderByCreatedAtDesc();
     }
 }

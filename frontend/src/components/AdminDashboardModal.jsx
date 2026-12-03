@@ -15,6 +15,8 @@ function AdminDashboardModal({
   const [orders, setOrders] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState('');
+  const [ordersSuccess, setOrdersSuccess] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState('ALL');
 
   // Add Jersey Form State
   const [showAddForm, setShowAddForm] = useState(false);
@@ -50,7 +52,10 @@ function AdminDashboardModal({
         },
         { timeoutMs: 60000, retries: 1 }
       );
-      setOrders(data || []);
+      const sortedNewestFirst = [...(data || [])].sort(
+        (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+      );
+      setOrders(sortedNewestFirst);
     } catch (err) {
       setOrdersError(err.message || 'Unable to fetch orders.');
     } finally {
@@ -146,6 +151,7 @@ function AdminDashboardModal({
   async function handleUpdateOrderStatus(orderCode, newStatus) {
     try {
       setOrdersError('');
+      setOrdersSuccess('');
       await apiFetch(`/api/orders/${orderCode}/status`, {
         method: 'PATCH',
         headers: {
@@ -154,8 +160,8 @@ function AdminDashboardModal({
         },
         body: JSON.stringify({ status: newStatus })
       });
-      // Refresh admin orders list
       await fetchAdminOrders();
+      setOrdersSuccess(`Order ${orderCode} updated to ${newStatus} (customer notification triggered).`);
     } catch (err) {
       setOrdersError(err.message || 'Could not update status.');
     }
@@ -163,8 +169,32 @@ function AdminDashboardModal({
 
   if (!isOpen) return null;
 
-  // Calculate platform metrics
-  const totalRevenue = orders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
+  const ORDER_STATUS_TABS = [
+    { id: 'ALL', label: 'All Orders' },
+    { id: 'CONFIRMED', label: 'Confirmed' },
+    { id: 'AWAITING_PAYMENT', label: 'Awaiting Payment' },
+    { id: 'PROCESSING', label: 'Processing' },
+    { id: 'SHIPPED', label: 'Shipped' },
+    { id: 'OUT_FOR_DELIVERY', label: 'Out for Delivery' },
+    { id: 'DELIVERED', label: 'Delivered' },
+    { id: 'CANCELLED', label: 'Cancelled' }
+  ];
+
+  const statusCounts = orders.reduce((acc, o) => {
+    const key = (o.orderStatus || 'CONFIRMED').toUpperCase();
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  const filteredOrders =
+    orderStatusFilter === 'ALL'
+      ? orders
+      : orders.filter((o) => (o.orderStatus || '').toUpperCase() === orderStatusFilter);
+
+  // Calculate platform metrics (excluding cancelled orders from net revenue)
+  const totalRevenue = orders
+    .filter((o) => (o.orderStatus || '').toUpperCase() !== 'CANCELLED')
+    .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
   const paidOrdersCount = orders.filter((o) => o.paymentStatus === 'PAID').length;
 
   return (
@@ -395,7 +425,7 @@ function AdminDashboardModal({
                 <span className="metric-val">{orders.length}</span>
               </div>
               <div className="metric-box">
-                <span className="metric-label">TOTAL PLATFORM REVENUE</span>
+                <span className="metric-label">ACTIVE ORDER REVENUE</span>
                 <span className="metric-val green">₹{totalRevenue}</span>
               </div>
               <div className="metric-box">
@@ -404,8 +434,31 @@ function AdminDashboardModal({
               </div>
             </div>
 
+            {/* Status Classification Sub-Tabs */}
+            <div className="admin-status-tabs" role="tablist" aria-label="Filter orders by status">
+              {ORDER_STATUS_TABS.map((tab) => {
+                const count = tab.id === 'ALL' ? orders.length : (statusCounts[tab.id] || 0);
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={orderStatusFilter === tab.id}
+                    className={`admin-status-tab ${orderStatusFilter === tab.id ? 'active' : ''}`}
+                    onClick={() => setOrderStatusFilter(tab.id)}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="status-tab-count">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             {ordersError && (
               <div className="admin-banner error">⚠️ {ordersError}</div>
+            )}
+            {ordersSuccess && (
+              <div className="admin-banner success">✅ {ordersSuccess}</div>
             )}
 
             {ordersLoading ? (
@@ -413,29 +466,74 @@ function AdminDashboardModal({
                 <div className="loading-spinner"></div>
                 <p>Loading customer orders...</p>
               </div>
-            ) : orders.length === 0 ? (
+            ) : filteredOrders.length === 0 ? (
               <div className="admin-empty">
-                <p>No orders recorded in the vault yet.</p>
+                <p>
+                  {orders.length === 0
+                    ? 'No orders recorded in the store yet.'
+                    : `No orders currently in "${orderStatusFilter.replace(/_/g, ' ')}" status.`}
+                </p>
               </div>
             ) : (
               <div className="admin-orders-list">
-                {orders.map((order) => (
+                {filteredOrders.map((order) => (
                   <div key={order.id} className="admin-order-row-card">
                     <div className="admin-order-header">
                       <div>
-                        <span className="order-code-badge">{order.orderCode}</span>
+                        <div className="admin-order-code-line">
+                          <span className="order-code-badge">{order.orderCode}</span>
+                          {order.customerReceived && (
+                            <span className="admin-received-badge">
+                              ✅ Customer Confirmed Received
+                              {order.customerReceivedAt
+                                ? ` • ${new Date(order.customerReceivedAt).toLocaleDateString('en-IN', {
+                                    day: 'numeric',
+                                    month: 'short'
+                                  })}`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
                         <span className="order-customer-sub">
                           {order.customerName} ({order.customerPhone}) • {order.city}
+                          {order.customerEmail ? ` • ${order.customerEmail}` : ''}
+                        </span>
+                        <span className="order-placed-time">
+                          Placed:{' '}
+                          {order.createdAt
+                            ? new Date(order.createdAt).toLocaleString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })
+                            : 'Recent'}
                         </span>
                       </div>
 
                       <div className="order-actions-col">
                         <span className="order-amount-tag">₹{Number(order.totalAmount)}</span>
-                        <span className={`payment-pill ${order.paymentStatus === 'PAID' ? 'paid' : 'pending'}`}>
+                        <span
+                          className={`payment-pill ${
+                            order.paymentStatus === 'PAID'
+                              ? 'paid'
+                              : order.paymentStatus === 'REFUNDED'
+                              ? 'refunded'
+                              : 'pending'
+                          }`}
+                        >
                           {order.paymentMethod} • {order.paymentStatus}
                         </span>
                       </div>
                     </div>
+
+                    {order.paymentStatus === 'REFUNDED' && Number(order.refundAmount || 0) > 0 && (
+                      <div className="admin-refund-note">
+                        💸 Refunded ₹{Number(order.refundAmount)}
+                        {order.refundId ? ` • Ref: ${order.refundId}` : ''}
+                      </div>
+                    )}
 
                     <div className="admin-order-body">
                       <div className="order-items-snippet">
@@ -455,6 +553,7 @@ function AdminDashboardModal({
                           onChange={(e) => handleUpdateOrderStatus(order.orderCode, e.target.value)}
                           className="status-select"
                         >
+                          <option value="AWAITING_PAYMENT">AWAITING PAYMENT</option>
                           <option value="CONFIRMED">CONFIRMED</option>
                           <option value="PROCESSING">PROCESSING (Flocking &amp; QC)</option>
                           <option value="SHIPPED">SHIPPED (BlueDart In Transit)</option>

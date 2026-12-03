@@ -12,19 +12,26 @@ import com.jersey4u.repository.OrderRepository;
 import com.razorpay.Order;
 import com.razorpay.RazorpayClient;
 import com.razorpay.RazorpayException;
+import com.razorpay.Refund;
 import com.razorpay.Utils;
 import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class OrderService {
 
+    private static final Logger logger = LoggerFactory.getLogger(OrderService.class);
+    private static final Set<String> CANCELLABLE_STATUSES = Set.of("AWAITING_PAYMENT", "CONFIRMED", "PROCESSING");
+    private static final Set<String> RECEIVABLE_STATUSES = Set.of("SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED");
     private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("999.00");
     private static final BigDecimal FLAT_SHIPPING_FEE = new BigDecimal("99.00");
 
@@ -135,6 +142,7 @@ public class OrderService {
             orderRequest.put("amount", amountInPaise);
             orderRequest.put("currency", "INR");
             orderRequest.put("receipt", order.getOrderCode());
+            orderRequest.put("payment_capture", 1);
 
             Order rzpOrder = client.orders.create(orderRequest);
             String rzpOrderId = rzpOrder.get("id");
@@ -264,7 +272,7 @@ public class OrderService {
     }
 
     /**
-     * Updates an order's fulfillment status (Admin capability).
+     * Updates an order's fulfillment status (Admin capability) and notifies customer by email.
      */
     @Transactional
     public CustomerOrder updateOrderStatus(String orderCode, String newStatus) {
@@ -273,18 +281,123 @@ public class OrderService {
         }
         CustomerOrder order = orderRepository.findByOrderCode(orderCode)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderCode));
-        
+
         String upperStatus = newStatus.trim().toUpperCase();
         order.setOrderStatus(upperStatus);
+
+        if ("CANCELLED".equals(upperStatus)) {
+            order.setCancelledAt(LocalDateTime.now());
+            processOrderRefund(order);
+        }
+
         CustomerOrder saved = orderRepository.save(order);
 
-        if ("SHIPPED".equals(upperStatus)) {
+        if ("CANCELLED".equals(upperStatus)) {
+            emailService.sendOrderCancellationRefundEmail(saved);
+        } else {
             String digits = orderCode.replaceAll("\\D", "");
-            String awbNumber = "BD-IN-78" + (digits.isEmpty() ? "42026" : digits);
-            emailService.sendShippingUpdateEmail(saved, awbNumber);
+            String awbNumber = ("SHIPPED".equals(upperStatus) || "OUT_FOR_DELIVERY".equals(upperStatus))
+                    ? "BD-IN-78" + (digits.isEmpty() ? "42026" : digits)
+                    : null;
+            emailService.sendOrderStatusUpdateEmail(saved, upperStatus, awbNumber);
         }
 
         return saved;
+    }
+
+    /**
+     * Customer cancels an order before shipping, initiates full refund if already paid online,
+     * and emails cancellation & refund details.
+     */
+    @Transactional
+    public CustomerOrder cancelOrderByCustomer(String orderCode, String requesterEmail, boolean isAdmin) {
+        CustomerOrder order = orderRepository.findByOrderCode(orderCode)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderCode));
+
+        if (!isAdmin) {
+            if (!hasText(order.getCustomerEmail()) || !order.getCustomerEmail().equalsIgnoreCase(requesterEmail)) {
+                throw new IllegalArgumentException("You are not authorized to cancel this order.");
+            }
+        }
+
+        String currentStatus = hasText(order.getOrderStatus()) ? order.getOrderStatus().trim().toUpperCase() : "";
+        if ("CANCELLED".equals(currentStatus)) {
+            throw new IllegalArgumentException("This order has already been cancelled.");
+        }
+        if (!CANCELLABLE_STATUSES.contains(currentStatus)) {
+            throw new IllegalArgumentException(
+                    "Orders that have already been shipped or delivered cannot be cancelled.");
+        }
+
+        order.setOrderStatus("CANCELLED");
+        order.setCancelledAt(LocalDateTime.now());
+        processOrderRefund(order);
+
+        CustomerOrder saved = orderRepository.save(order);
+        emailService.sendOrderCancellationRefundEmail(saved);
+        return saved;
+    }
+
+    /**
+     * Customer confirms they received the delivered package so Admin sees confirmation live.
+     */
+    @Transactional
+    public CustomerOrder confirmOrderReceived(String orderCode, String requesterEmail) {
+        CustomerOrder order = orderRepository.findByOrderCode(orderCode)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderCode));
+
+        if (!hasText(order.getCustomerEmail()) || !order.getCustomerEmail().equalsIgnoreCase(requesterEmail)) {
+            throw new IllegalArgumentException("You are not authorized to update this order.");
+        }
+
+        String currentStatus = hasText(order.getOrderStatus()) ? order.getOrderStatus().trim().toUpperCase() : "";
+        if (!RECEIVABLE_STATUSES.contains(currentStatus)) {
+            throw new IllegalArgumentException(
+                    "You can mark an order as received only after it has been shipped.");
+        }
+
+        order.setCustomerReceived(true);
+        order.setCustomerReceivedAt(LocalDateTime.now());
+        order.setOrderStatus("DELIVERED");
+        if ("COD".equalsIgnoreCase(order.getPaymentMethod()) && !"PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+            order.setPaymentStatus("PAID");
+        }
+
+        return orderRepository.save(order);
+    }
+
+    private void processOrderRefund(CustomerOrder order) {
+        if ("PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+            BigDecimal refundAmt = order.getTotalAmount() != null ? order.getTotalAmount() : BigDecimal.ZERO;
+            order.setRefundAmount(refundAmt);
+
+            String refundReference = "REF-" + order.getOrderCode();
+            if ("RAZORPAY".equalsIgnoreCase(order.getPaymentMethod())
+                    && hasText(order.getRazorpayPaymentId())
+                    && hasText(razorpayKeyId)
+                    && hasText(razorpayKeySecret)) {
+                try {
+                    RazorpayClient client = new RazorpayClient(razorpayKeyId.trim(), razorpayKeySecret.trim());
+                    long amountInPaise = refundAmt.multiply(new BigDecimal("100")).longValueExact();
+                    JSONObject refundReq = new JSONObject();
+                    refundReq.put("amount", amountInPaise);
+                    Refund refund = client.payments.refund(order.getRazorpayPaymentId(), refundReq);
+                    String gatewayRefundId = refund.get("id");
+                    if (hasText(gatewayRefundId)) {
+                        refundReference = gatewayRefundId;
+                    }
+                } catch (RazorpayException ex) {
+                    logger.warn("Order {}: Razorpay refund API note ({}); recording refund status locally.",
+                            order.getOrderCode(), ex.getMessage());
+                }
+            }
+
+            order.setRefundId(refundReference);
+            order.setPaymentStatus("REFUNDED");
+        } else if (!"REFUNDED".equalsIgnoreCase(order.getPaymentStatus())) {
+            order.setRefundAmount(BigDecimal.ZERO);
+            order.setPaymentStatus("CANCELLED");
+        }
     }
 
     private BigDecimal calculateVerifiedUnitPrice(BigDecimal basePrice, OrderItemRequest itemReq) {

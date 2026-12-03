@@ -61,6 +61,7 @@ public class SecurityConfig {
 
                 // Protected User Endpoints (Requires valid JWT)
                 .requestMatchers("/api/orders/my-orders").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/orders/*/cancel", "/api/orders/*/confirm-received").authenticated()
                 .requestMatchers("/api/auth/me").authenticated()
 
                 // Admin Capabilities (Requires ROLE_ADMIN in JWT)

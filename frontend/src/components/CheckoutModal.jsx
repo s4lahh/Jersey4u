@@ -165,8 +165,8 @@ function CheckoutModal({
     if (!/^\d{10}$/.test(customerPhone.trim())) {
       return 'Please enter a valid 10-digit Indian mobile number.';
     }
-    if (customerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) {
-      return 'Please enter a valid email address or leave it blank.';
+    if (!customerEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) {
+      return 'Please enter a valid email address so we can send your order confirmation & tracking updates.';
     }
     if (!shippingAddress.trim() || !city.trim()) {
       return 'Please enter your complete street address and city.';
@@ -298,6 +298,9 @@ function CheckoutModal({
             <p className="success-subtitle">
               Thank you, <strong>{confirmedOrder.customerName}</strong>! Your official matchday kits
               are being prepared for dispatch.
+              {confirmedOrder.customerEmail && (
+                <> Confirmation sent to <strong>{confirmedOrder.customerEmail}</strong>.</>
+              )}
             </p>
 
             <div className="receipt-card">
@@ -444,13 +447,14 @@ function CheckoutModal({
                 </div>
 
                 <div className="form-field">
-                  <label htmlFor="chk-email">Email Address (Optional)</label>
+                  <label htmlFor="chk-email">Email Address * (For Confirmation &amp; Tracking)</label>
                   <input
                     id="chk-email"
                     type="email"
-                    placeholder="for order confirmation receipt"
+                    placeholder="you@example.com"
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
+                    required
                   />
                 </div>
 

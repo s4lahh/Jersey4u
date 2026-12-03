@@ -2,8 +2,9 @@ package com.jersey4u.service;
 
 import com.jersey4u.model.CustomerOrder;
 import com.jersey4u.model.OrderItem;
-import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,17 +14,20 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
-import java.text.NumberFormat;
-import java.util.Locale;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 
 /**
- * Asynchronous Email Dispatch Service.
+ * Transactional Email Dispatch Service.
  *
- * Runs on a background thread pool (@Async) so customer checkout and admin
- * operations return immediately in milliseconds without waiting for SMTP handshakes.
- *
- * If SMTP credentials are not yet configured in application-local.properties,
- * it safely logs the formatted receipt to console without throwing errors.
+ * Priority order:
+ * 1. Brevo HTTPS API (port 443 — works on Render free tier where SMTP ports are blocked)
+ * 2. Resend HTTPS API (port 443)
+ * 3. Spring JavaMailSender SMTP (for local development or paid hosting)
  */
 @Service
 public class EmailService {
@@ -31,101 +35,278 @@ public class EmailService {
     private static final Logger logger = LoggerFactory.getLogger(EmailService.class);
 
     private final JavaMailSender mailSender;
+    private final HttpClient httpClient;
+
+    @Value("${email.brevo.api-key:}")
+    private String brevoApiKey;
+
+    @Value("${email.resend.api-key:}")
+    private String resendApiKey;
+
+    @Value("${email.from:}")
+    private String configuredFromEmail;
+
+    @Value("${email.from-name:Jersey4U Store}")
+    private String configuredFromName;
 
     @Value("${spring.mail.username:}")
-    private String fromEmail;
+    private String smtpUsername;
 
     @Autowired
     public EmailService(@Autowired(required = false) JavaMailSender mailSender) {
         this.mailSender = mailSender;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    public boolean isEmailDeliveryConfigured() {
+        return hasText(brevoApiKey)
+                || hasText(resendApiKey)
+                || (mailSender != null && hasText(smtpUsername));
     }
 
     /**
-     * Sends an HTML order invoice and confirmation receipt asynchronously.
+     * Synchronous OTP email dispatch for account registration verification.
+     */
+    public boolean sendRegistrationOtpEmail(String toEmail, String customerName, String otpCode) {
+        if (!hasText(toEmail) || !toEmail.contains("@")) {
+            return false;
+        }
+        String safeName = hasText(customerName) ? customerName.trim() : "Football Fan";
+        String subject = otpCode + " is your Jersey4U verification code";
+        String htmlBody = buildOtpVerificationHtml(safeName, otpCode);
+        return dispatchEmail(toEmail.trim(), subject, htmlBody, "OTP-" + toEmail.trim(), "REGISTRATION_OTP");
+    }
+
+    /**
+     * Sends an HTML order confirmation receipt asynchronously (works for both Razorpay Paid and COD).
      */
     @Async
     public void sendOrderConfirmationEmail(CustomerOrder order) {
-        if (order == null || order.getCustomerEmail() == null || !order.getCustomerEmail().contains("@")) {
-            logger.info("Order {}: No valid recipient email provided, skipping email dispatch.", 
-                    order != null ? order.getOrderCode() : "UNKNOWN");
-            return;
+        try {
+            if (order == null || !hasText(order.getCustomerEmail()) || !order.getCustomerEmail().contains("@")) {
+                logger.info("Order {}: No valid recipient email provided, skipping confirmation email.",
+                        order != null ? order.getOrderCode() : "UNKNOWN");
+                return;
+            }
+            String recipient = order.getCustomerEmail().trim();
+            String subject = "⚽ Order Confirmed: " + order.getOrderCode() + " — Jersey4U";
+            String htmlBody = buildOrderConfirmationHtml(order);
+            dispatchEmail(recipient, subject, htmlBody, order.getOrderCode(), "ORDER_CONFIRMATION");
+        } catch (Exception ex) {
+            logger.error("Failed to prepare order confirmation email for {}: {}",
+                    order != null ? order.getOrderCode() : "UNKNOWN", ex.getMessage());
         }
-
-        String recipient = order.getCustomerEmail().trim();
-        String subject = "⚽ Order Confirmed: " + order.getOrderCode() + " — The Football Vault";
-        String htmlBody = buildOrderConfirmationHtml(order);
-
-        dispatchEmail(recipient, subject, htmlBody, order.getOrderCode(), "ORDER_CONFIRMATION");
     }
 
     /**
-     * Sends an HTML shipping and courier tracking notification asynchronously.
+     * Sends an HTML order status update email asynchronously whenever Admin updates order status.
      */
     @Async
-    public void sendShippingUpdateEmail(CustomerOrder order, String awbNumber) {
-        if (order == null || order.getCustomerEmail() == null || !order.getCustomerEmail().contains("@")) {
-            return;
+    public void sendOrderStatusUpdateEmail(CustomerOrder order, String newStatus, String awbNumber) {
+        try {
+            if (order == null || !hasText(order.getCustomerEmail()) || !order.getCustomerEmail().contains("@")) {
+                return;
+            }
+            String recipient = order.getCustomerEmail().trim();
+            String normalizedStatus = hasText(newStatus) ? newStatus.trim().toUpperCase() : "UPDATED";
+            String subject = buildStatusSubject(order.getOrderCode(), normalizedStatus);
+            String htmlBody = buildStatusUpdateHtml(order, normalizedStatus, awbNumber);
+            dispatchEmail(recipient, subject, htmlBody, order.getOrderCode(), "STATUS_" + normalizedStatus);
+        } catch (Exception ex) {
+            logger.error("Failed to prepare status update email for {}: {}",
+                    order != null ? order.getOrderCode() : "UNKNOWN", ex.getMessage());
         }
-
-        String recipient = order.getCustomerEmail().trim();
-        String subject = "🚚 Your Vault Jersey is On The Way! Order " + order.getOrderCode();
-        String htmlBody = buildShippingUpdateHtml(order, awbNumber);
-
-        dispatchEmail(recipient, subject, htmlBody, order.getOrderCode(), "SHIPPING_UPDATE");
     }
 
-    private void dispatchEmail(String to, String subject, String htmlContent, String orderCode, String type) {
-        // If SMTP sender is missing or no sender username configured, perform mock dispatch
-        if (mailSender == null || fromEmail == null || fromEmail.trim().isEmpty()) {
-            logger.info("========================================================================");
-            logger.info("[EMAIL SERVICE — MOCK DISPATCH] (No SMTP credentials configured)");
-            logger.info("TYPE:    {}", type);
-            logger.info("TO:      {}", to);
-            logger.info("SUBJECT: {}", subject);
-            logger.info("ORDER:   {}", orderCode);
-            logger.info("NOTE:    Add spring.mail.username & spring.mail.password in application-local.properties for real SMTP delivery.");
-            logger.info("========================================================================");
-            return;
+    /**
+     * Sends an HTML cancellation & refund confirmation email asynchronously.
+     */
+    @Async
+    public void sendOrderCancellationRefundEmail(CustomerOrder order) {
+        try {
+            if (order == null || !hasText(order.getCustomerEmail()) || !order.getCustomerEmail().contains("@")) {
+                return;
+            }
+            String recipient = order.getCustomerEmail().trim();
+            boolean hasRefund = order.getRefundAmount() != null && order.getRefundAmount().compareTo(BigDecimal.ZERO) > 0;
+            String subject = hasRefund
+                    ? "💸 Order Cancelled & ₹" + order.getRefundAmount() + " Refund Initiated: " + order.getOrderCode()
+                    : "❌ Order Cancelled: " + order.getOrderCode() + " — Jersey4U";
+            String htmlBody = buildCancellationRefundHtml(order);
+            dispatchEmail(recipient, subject, htmlBody, order.getOrderCode(), "ORDER_CANCELLED_REFUND");
+        } catch (Exception ex) {
+            logger.error("Failed to prepare cancellation/refund email for {}: {}",
+                    order != null ? order.getOrderCode() : "UNKNOWN", ex.getMessage());
+        }
+    }
+
+    private boolean dispatchEmail(String to, String subject, String htmlContent, String refCode, String type) {
+        String senderEmail = resolveSenderEmail();
+
+        if (hasText(brevoApiKey)) {
+            if (sendViaBrevo(senderEmail, to, subject, htmlContent, refCode, type)) {
+                return true;
+            }
         }
 
+        if (hasText(resendApiKey)) {
+            if (sendViaResend(senderEmail, to, subject, htmlContent, refCode, type)) {
+                return true;
+            }
+        }
+
+        if (mailSender != null && hasText(smtpUsername)) {
+            if (sendViaSmtp(to, subject, htmlContent, refCode, type)) {
+                return true;
+            }
+        }
+
+        logger.warn("========================================================================");
+        logger.warn("[EMAIL SERVICE — NOT SENT] No active email provider succeeded.");
+        logger.warn("TYPE: {} | REF: {} | TO: {} | SUBJECT: {}", type, refCode, to, subject);
+        logger.warn("Configure BREVO_API_KEY + MAIL_FROM (recommended for Render free tier) or SMTP.");
+        logger.warn("========================================================================");
+        return false;
+    }
+
+    private boolean sendViaBrevo(String fromEmail, String to, String subject, String htmlContent, String refCode, String type) {
+        if (!hasText(fromEmail)) {
+            logger.error("Brevo API configured but MAIL_FROM is missing; cannot send {}.", type);
+            return false;
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("sender", new JSONObject()
+                    .put("name", configuredFromName)
+                    .put("email", fromEmail));
+            payload.put("to", new JSONArray().put(new JSONObject().put("email", to)));
+            payload.put("subject", subject);
+            payload.put("htmlContent", htmlContent);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.brevo.com/v3/smtp/email"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .header("api-key", brevoApiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                logger.info("Ref {}: Dispatched {} email via Brevo to {}", refCode, type, to);
+                return true;
+            }
+            logger.error("Ref {}: Brevo failed ({}): {}", refCode, response.statusCode(), response.body());
+            return false;
+        } catch (Exception ex) {
+            logger.error("Ref {}: Brevo exception for {}: {}", refCode, to, ex.getMessage());
+            return false;
+        }
+    }
+
+    private boolean sendViaResend(String fromEmail, String to, String subject, String htmlContent, String refCode, String type) {
+        String effectiveFrom = hasText(fromEmail) ? configuredFromName + " <" + fromEmail + ">" : configuredFromName + " <onboarding@resend.dev>";
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("from", effectiveFrom);
+            payload.put("to", new JSONArray().put(to));
+            payload.put("subject", subject);
+            payload.put("html", htmlContent);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.resend.com/emails"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + resendApiKey.trim())
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                logger.info("Ref {}: Dispatched {} email via Resend to {}", refCode, type, to);
+                return true;
+            }
+            logger.error("Ref {}: Resend failed ({}): {}", refCode, response.statusCode(), response.body());
+            return false;
+        } catch (Exception ex) {
+            logger.error("Ref {}: Resend exception for {}: {}", refCode, to, ex.getMessage());
+            return false;
+        }
+    }
+
+    private boolean sendViaSmtp(String to, String subject, String htmlContent, String refCode, String type) {
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setFrom(fromEmail.trim(), "Jersey4U Vault");
+            helper.setFrom(smtpUsername.trim(), configuredFromName);
             helper.setTo(to);
             helper.setSubject(subject);
-            helper.setText(htmlContent, true); // true = HTML
-
+            helper.setText(htmlContent, true);
             mailSender.send(message);
-            logger.info("Order {}: Successfully dispatched {} email to {}", orderCode, type, to);
+            logger.info("Ref {}: Dispatched {} email via SMTP to {}", refCode, type, to);
+            return true;
         } catch (Exception ex) {
-            logger.error("Order {}: Failed to dispatch {} email to {}: {}", orderCode, type, to, ex.getMessage());
-            // Intentionally not rethrowing: email errors must never break database order state
+            logger.error("Ref {}: SMTP failed for {}: {}", refCode, to, ex.getMessage());
+            return false;
         }
     }
 
-    private String buildOrderConfirmationHtml(CustomerOrder order) {
-        NumberFormat currency = NumberFormat.getCurrencyInstance(new Locale("en", "IN"));
+    private String resolveSenderEmail() {
+        if (hasText(configuredFromEmail)) return configuredFromEmail.trim();
+        if (hasText(smtpUsername)) return smtpUsername.trim();
+        return "";
+    }
 
+    private String buildOtpVerificationHtml(String name, String otpCode) {
+        return """
+        <!DOCTYPE html>
+        <html>
+        <body style='font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:24px;background-color:#f8fafc;color:#0f172a;'>
+          <div style='max-width:520px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(0,0,0,0.05);'>
+            <div style='background:#0f172a;color:#ffffff;padding:24px;text-align:center;'>
+              <h1 style='margin:0;font-size:22px;letter-spacing:1px;'>JERSEY4U</h1>
+              <p style='margin:6px 0 0;font-size:12px;color:#94a3b8;letter-spacing:2px;text-transform:uppercase;'>Account Email Verification</p>
+            </div>
+            <div style='padding:28px;text-align:center;'>
+              <h2 style='margin-top:0;font-size:18px;'>Hi %s, verify your email</h2>
+              <p style='color:#475569;font-size:14px;line-height:1.5;'>
+                Enter the 6-digit verification code below to complete creating your Jersey4U account. This code expires in <strong>10 minutes</strong>.
+              </p>
+              <div style='margin:24px auto;display:inline-block;background:#f1f5f9;border:2px dashed #2563eb;border-radius:10px;padding:14px 28px;font-family:monospace;font-size:30px;font-weight:900;letter-spacing:8px;color:#0f172a;'>
+                %s
+              </div>
+              <p style='color:#64748b;font-size:12px;margin-top:16px;'>
+                If you didn&apos;t request this code, you can safely ignore this email.
+              </p>
+            </div>
+          </div>
+        </body>
+        </html>
+        """.formatted(escapeHtml(name), escapeHtml(otpCode));
+    }
+
+    private String buildOrderConfirmationHtml(CustomerOrder order) {
         StringBuilder itemsRows = new StringBuilder();
         if (order.getItems() != null) {
             for (OrderItem item : order.getItems()) {
                 String printingNotes = "";
-                if (item.getCustomName() != null && !item.getCustomName().isEmpty()) {
-                    printingNotes += "<br><span style='font-size:12px;color:#2563eb;'>Flocking: " 
-                            + item.getCustomName() + " #" + (item.getCustomNumber() != null ? item.getCustomNumber() : "") 
-                            + " (" + item.getFontFinish() + ")</span>";
+                if (hasText(item.getCustomName()) || hasText(item.getCustomNumber())) {
+                    printingNotes += "<br><span style='font-size:12px;color:#2563eb;'>Flocking: "
+                            + escapeHtml(item.getCustomName()) + " #" + escapeHtml(item.getCustomNumber())
+                            + " (" + escapeHtml(item.getFontFinish()) + ")</span>";
                 }
-                if (item.getSleevePatch() != null && !"none".equalsIgnoreCase(item.getSleevePatch())) {
-                    printingNotes += "<br><span style='font-size:12px;color:#d97706;'>Patch: " 
-                            + item.getSleevePatch().toUpperCase() + "</span>";
+                if (hasText(item.getSleevePatch()) && !"none".equalsIgnoreCase(item.getSleevePatch())) {
+                    printingNotes += "<br><span style='font-size:12px;color:#d97706;'>Patch: "
+                            + escapeHtml(item.getSleevePatch().toUpperCase()) + "</span>";
                 }
 
                 itemsRows.append("<tr>")
                         .append("<td style='padding:12px;border-bottom:1px solid #e2e8f0;'>")
-                        .append("<strong>").append(item.getJerseyName()).append("</strong>")
-                        .append("<br><span style='font-size:12px;color:#64748b;'>Size: ").append(item.getSize())
+                        .append("<strong>").append(escapeHtml(item.getJerseyName())).append("</strong>")
+                        .append("<br><span style='font-size:12px;color:#64748b;'>Size: ").append(escapeHtml(item.getSize()))
                         .append(" • Qty: ").append(item.getQuantity()).append("</span>")
                         .append(printingNotes)
                         .append("</td>")
@@ -136,6 +317,10 @@ public class EmailService {
             }
         }
 
+        String paymentNote = "COD".equalsIgnoreCase(order.getPaymentMethod())
+                ? "Cash on Delivery (Pay ₹" + order.getTotalAmount() + " at doorstep)"
+                : "Paid Online (" + escapeHtml(order.getPaymentStatus()) + ")";
+
         return """
         <!DOCTYPE html>
         <html>
@@ -144,19 +329,18 @@ public class EmailService {
           <div style='max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(0,0,0,0.05);'>
             <div style='background:#0f172a;color:#ffffff;padding:24px;text-align:center;'>
               <h1 style='margin:0;font-size:24px;letter-spacing:1px;'>JERSEY4U</h1>
-              <p style='margin:6px 0 0;font-size:13px;color:#94a3b8;letter-spacing:2px;text-transform:uppercase;'>The Football Vault — Matchday Merchandise</p>
+              <p style='margin:6px 0 0;font-size:13px;color:#94a3b8;letter-spacing:2px;text-transform:uppercase;'>Official Matchday Merchandise</p>
             </div>
             <div style='padding:28px;'>
               <h2 style='margin-top:0;font-size:18px;'>Hi %s, your order is confirmed! 🏆</h2>
               <p style='color:#475569;font-size:14px;line-height:1.5;'>
-                Thank you for your order. We have verified your matchday selection in our MySQL vault.
-                Our flocking specialists are preparing your kit for dispatch.
+                Thank you for shopping with Jersey4U. Your order has been confirmed and our team is preparing your kit for dispatch.
               </p>
-              
+
               <div style='background:#f1f5f9;padding:12px 16px;border-radius:8px;margin:20px 0;'>
                 <span style='font-size:12px;color:#64748b;text-transform:uppercase;'>Order Reference:</span>
                 <span style='display:block;font-size:18px;font-weight:800;color:#0f172a;margin-top:2px;'>%s</span>
-                <span style='font-size:12px;color:#16a34a;font-weight:700;'>Payment Method: %s (%s)</span>
+                <span style='font-size:12px;color:#16a34a;font-weight:700;'>%s</span>
               </div>
 
               <h3 style='font-size:14px;text-transform:uppercase;color:#64748b;letter-spacing:1px;margin-bottom:8px;'>Order Summary</h3>
@@ -165,15 +349,15 @@ public class EmailService {
               </table>
 
               <div style='margin-top:16px;padding-top:16px;border-top:2px solid #e2e8f0;'>
-                <div style='display:flex;justify-content:space-between;margin-bottom:6px;font-size:14px;color:#475569;'>
+                <div style='margin-bottom:6px;font-size:14px;color:#475569;'>
                   <span>Subtotal:</span>
                   <span style='float:right;'>₹%s</span>
                 </div>
-                <div style='display:flex;justify-content:space-between;margin-bottom:6px;font-size:14px;color:#475569;'>
+                <div style='margin-bottom:6px;font-size:14px;color:#475569;'>
                   <span>Delivery Fee:</span>
                   <span style='float:right;'>%s</span>
                 </div>
-                <div style='display:flex;justify-content:space-between;font-size:18px;font-weight:800;color:#0f172a;margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1;'>
+                <div style='font-size:18px;font-weight:800;color:#0f172a;margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1;'>
                   <span>Total Amount:</span>
                   <span style='float:right;'>₹%s</span>
                 </div>
@@ -195,55 +379,195 @@ public class EmailService {
         </body>
         </html>
         """.formatted(
-                order.getCustomerName(),
-                order.getOrderCode(),
-                order.getPaymentMethod(),
-                order.getPaymentStatus(),
+                escapeHtml(order.getCustomerName()),
+                escapeHtml(order.getOrderCode()),
+                paymentNote,
                 itemsRows.toString(),
                 order.getSubtotalAmount(),
-                order.getShippingFee().compareTo(java.math.BigDecimal.ZERO) == 0 ? "FREE" : "₹" + order.getShippingFee(),
+                order.getShippingFee().compareTo(BigDecimal.ZERO) == 0 ? "FREE" : "₹" + order.getShippingFee(),
                 order.getTotalAmount(),
-                order.getShippingAddress(),
-                order.getCity(),
-                order.getPincode(),
-                order.getCustomerPhone()
+                escapeHtml(order.getShippingAddress()),
+                escapeHtml(order.getCity()),
+                escapeHtml(order.getPincode()),
+                escapeHtml(order.getCustomerPhone())
         );
     }
 
-    private String buildShippingUpdateHtml(CustomerOrder order, String awbNumber) {
+    private String buildStatusSubject(String orderCode, String status) {
+        return switch (status) {
+            case "CONFIRMED" -> "✅ Order Confirmed: " + orderCode + " — Jersey4U";
+            case "PROCESSING" -> "⚙️ Preparing Your Kit: Order " + orderCode + " — Jersey4U";
+            case "SHIPPED" -> "🚚 Order Shipped! Tracking Available for " + orderCode;
+            case "OUT_FOR_DELIVERY" -> "📦 Out for Delivery Today: Order " + orderCode;
+            case "DELIVERED" -> "🎉 Order Delivered: " + orderCode + " — Jersey4U";
+            case "CANCELLED" -> "❌ Order Cancelled: " + orderCode + " — Jersey4U";
+            default -> "🔔 Order Update (" + status + "): " + orderCode + " — Jersey4U";
+        };
+    }
+
+    private String buildStatusUpdateHtml(CustomerOrder order, String status, String awbNumber) {
+        String headline;
+        String detail;
+        String headerBg = "#1e3a8a";
+
+        switch (status) {
+            case "CONFIRMED" -> {
+                headline = "Your order is confirmed!";
+                detail = "Your order has been verified and queued for preparation.";
+                headerBg = "#0f172a";
+            }
+            case "PROCESSING" -> {
+                headline = "Flocking & Quality Inspection in progress";
+                detail = "Our specialists are applying badges, inspecting stitching, and packing your kit.";
+                headerBg = "#1d4ed8";
+            }
+            case "SHIPPED" -> {
+                headline = "Your package has been shipped! 🚚";
+                detail = "Your kit has been handed over to BlueDart Express and is on its way to " + escapeHtml(order.getCity()) + ".";
+                headerBg = "#1e3a8a";
+            }
+            case "OUT_FOR_DELIVERY" -> {
+                headline = "Out for delivery today! 📦";
+                detail = "Our courier partner is out for delivery to your address in " + escapeHtml(order.getCity()) + ". Please keep your phone handy.";
+                headerBg = "#047857";
+            }
+            case "DELIVERED" -> {
+                headline = "Delivered! Enjoy your new kit 🎉";
+                detail = "Your order has been marked as delivered. You can confirm receipt anytime in My Matchday Orders.";
+                headerBg = "#15803d";
+            }
+            case "CANCELLED" -> {
+                headline = "Your order has been cancelled";
+                detail = "PAID".equalsIgnoreCase(order.getPaymentStatus()) || "REFUNDED".equalsIgnoreCase(order.getPaymentStatus())
+                        ? "Any paid amount of ₹" + order.getTotalAmount() + " will be refunded to your original payment method within 3–5 business days."
+                        : "This order was cancelled before dispatch and no online charge applies.";
+                headerBg = "#991b1b";
+            }
+            default -> {
+                headline = "Order Status Updated: " + escapeHtml(status);
+                detail = "Check your My Matchday Orders tab for live updates.";
+            }
+        }
+
+        String trackingSection = hasText(awbNumber)
+                ? """
+                  <div style='background:#eff6ff;padding:16px;border-radius:8px;border:1px solid #bfdbfe;margin:20px 0;'>
+                    <div style='margin-bottom:8px;'>
+                      <span style='font-size:12px;color:#1e40af;font-weight:700;'>COURIER PARTNER:</span>
+                      <span style='display:block;font-size:15px;font-weight:800;color:#1e3a8a;'>BlueDart Express</span>
+                    </div>
+                    <div>
+                      <span style='font-size:12px;color:#1e40af;font-weight:700;'>AWB / TRACKING NO:</span>
+                      <span style='display:block;font-size:17px;font-family:monospace;font-weight:800;color:#0f172a;'>%s</span>
+                    </div>
+                  </div>
+                  """.formatted(escapeHtml(awbNumber))
+                : "";
+
         return """
         <!DOCTYPE html>
         <html>
         <body style='font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:24px;background-color:#f8fafc;color:#0f172a;'>
           <div style='max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;'>
-            <div style='background:#1e3a8a;color:#ffffff;padding:24px;text-align:center;'>
+            <div style='background:%s;color:#ffffff;padding:24px;text-align:center;'>
               <h1 style='margin:0;font-size:24px;'>JERSEY4U</h1>
-              <p style='margin:6px 0 0;font-size:13px;color:#93c5fd;'>Your Vault Package Has Dispatched! 🚚</p>
+              <p style='margin:6px 0 0;font-size:13px;color:#e2e8f0;'>Order Status Update • %s</p>
             </div>
             <div style='padding:28px;'>
-              <h2 style='margin-top:0;font-size:18px;'>Hi %s, your kit is on the road!</h2>
-              <p style='color:#475569;font-size:14px;'>
-                Your order <strong>%s</strong> has completed flocking and quality inspection and has been handed over to our courier partner.
-              </p>
-
-              <div style='background:#eff6ff;padding:16px;border-radius:8px;border:1px solid #bfdbfe;margin:20px 0;'>
-                <div style='margin-bottom:8px;'>
-                  <span style='font-size:12px;color:#1e40af;font-weight:700;'>COURIER PARTNER:</span>
-                  <span style='display:block;font-size:15px;font-weight:800;color:#1e3a8a;'>BlueDart Express</span>
-                </div>
-                <div>
-                  <span style='font-size:12px;color:#1e40af;font-weight:700;'>AWB / TRACKING NO:</span>
-                  <span style='display:block;font-size:17px;font-family:monospace;font-weight:800;color:#0f172a;'>%s</span>
-                </div>
+              <h2 style='margin-top:0;font-size:18px;'>Hi %s, %s</h2>
+              <p style='color:#475569;font-size:14px;line-height:1.5;'>%s</p>
+              <div style='background:#f1f5f9;padding:12px 16px;border-radius:8px;margin:16px 0;'>
+                <span style='font-size:12px;color:#64748b;'>ORDER REFERENCE:</span>
+                <span style='display:block;font-size:16px;font-weight:800;color:#0f172a;'>%s</span>
+                <span style='font-size:12px;color:#2563eb;font-weight:700;'>Current Status: %s</span>
               </div>
-
+              %s
               <p style='font-size:13px;color:#64748b;'>
-                You can track your package anytime directly in the <strong>My Matchday Orders</strong> section on our store.
+                You can view full order details and live progress anytime in <strong>My Matchday Orders</strong>.
               </p>
             </div>
           </div>
         </body>
         </html>
-        """.formatted(order.getCustomerName(), order.getOrderCode(), awbNumber != null ? awbNumber : "BD-IN-7842026");
+        """.formatted(
+                headerBg,
+                escapeHtml(status),
+                escapeHtml(order.getCustomerName()),
+                headline,
+                detail,
+                escapeHtml(order.getOrderCode()),
+                escapeHtml(status),
+                trackingSection
+        );
+    }
+
+    private String buildCancellationRefundHtml(CustomerOrder order) {
+        boolean hasRefund = order.getRefundAmount() != null && order.getRefundAmount().compareTo(BigDecimal.ZERO) > 0;
+        String refundBox = hasRefund
+                ? """
+                  <div style='background:#ecfdf5;padding:16px;border-radius:8px;border:1px solid #a7f3d0;margin:20px 0;'>
+                    <span style='font-size:12px;color:#065f46;font-weight:700;text-transform:uppercase;'>Refund Initiated</span>
+                    <div style='font-size:24px;font-weight:900;color:#047857;margin:4px 0;'>₹%s</div>
+                    <div style='font-size:13px;color:#065f46;'>Refund Reference: <strong>%s</strong></div>
+                    <div style='font-size:12px;color:#047857;margin-top:6px;'>
+                      The refunded amount of ₹%s has been initiated back to your original payment method and typically reflects within 3–5 business days.
+                    </div>
+                  </div>
+                  """.formatted(
+                        order.getRefundAmount(),
+                        hasText(order.getRefundId()) ? escapeHtml(order.getRefundId()) : "REF-" + escapeHtml(order.getOrderCode()),
+                        order.getRefundAmount()
+                )
+                : """
+                  <div style='background:#f1f5f9;padding:16px;border-radius:8px;border:1px solid #cbd5e1;margin:20px 0;'>
+                    <span style='font-size:12px;color:#475569;font-weight:700;text-transform:uppercase;'>No Charge Applied</span>
+                    <div style='font-size:14px;color:#334155;margin-top:4px;'>
+                      Since this order (%s) was not paid online, no amount was deducted and no refund is needed.
+                    </div>
+                  </div>
+                  """.formatted(escapeHtml(order.getPaymentMethod()));
+
+        return """
+        <!DOCTYPE html>
+        <html>
+        <body style='font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:24px;background-color:#f8fafc;color:#0f172a;'>
+          <div style='max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;'>
+            <div style='background:#991b1b;color:#ffffff;padding:24px;text-align:center;'>
+              <h1 style='margin:0;font-size:24px;'>JERSEY4U</h1>
+              <p style='margin:6px 0 0;font-size:13px;color:#fecaca;'>Order Cancellation &amp; Refund Summary</p>
+            </div>
+            <div style='padding:28px;'>
+              <h2 style='margin-top:0;font-size:18px;'>Hi %s, your order %s is cancelled</h2>
+              <p style='color:#475569;font-size:14px;line-height:1.5;'>
+                As requested, we cancelled your order before dispatch.
+              </p>
+              %s
+              <p style='font-size:13px;color:#64748b;'>
+                Order Total: <strong>₹%s</strong> • Status: <strong>CANCELLED</strong>
+              </p>
+            </div>
+          </div>
+        </body>
+        </html>
+        """.formatted(
+                escapeHtml(order.getCustomerName()),
+                escapeHtml(order.getOrderCode()),
+                refundBox,
+                order.getTotalAmount()
+        );
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private String escapeHtml(String value) {
+        if (value == null) return "";
+        return value
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 }

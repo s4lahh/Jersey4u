@@ -14,7 +14,9 @@ function MyOrdersModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [payingOrderCode, setPayingOrderCode] = useState(null);
+  const [actionOrderCode, setActionOrderCode] = useState(null);
   const [payError, setPayError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
   const [activeTrackingCode, setActiveTrackingCode] = useState(null);
 
   useEffect(() => {
@@ -28,6 +30,7 @@ function MyOrdersModal({
       setLoading(true);
       setError(null);
       setPayError('');
+      setActionSuccess('');
 
       const data = await apiFetch(
         '/api/orders/my-orders',
@@ -135,6 +138,75 @@ function MyOrdersModal({
     }
   }
 
+  async function handleCancelOrder(order) {
+    const isPaidOnline = order.paymentStatus === 'PAID' && order.paymentMethod === 'RAZORPAY';
+    const promptMsg = isPaidOnline
+      ? `Cancel order ${order.orderCode}? A full refund of ₹${Number(order.totalAmount)} will be initiated to your original payment method and confirmed via email.`
+      : `Are you sure you want to cancel order ${order.orderCode} before shipping?`;
+
+    if (!window.confirm(promptMsg)) {
+      return;
+    }
+
+    try {
+      setActionOrderCode(order.orderCode);
+      setPayError('');
+      setActionSuccess('');
+
+      const updatedOrder = await apiFetch(
+        `/api/orders/${order.orderCode}/cancel`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authToken}`
+          }
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
+
+      setOrders((prev) =>
+        prev.map((item) => (item.orderCode === order.orderCode ? updatedOrder : item))
+      );
+      setActionSuccess(
+        isPaidOnline
+          ? `Order ${order.orderCode} cancelled. Refund of ₹${Number(updatedOrder.refundAmount || order.totalAmount)} has been initiated and mailed to you.`
+          : `Order ${order.orderCode} cancelled successfully.`
+      );
+    } catch (err) {
+      setPayError(err.message || 'Unable to cancel order.');
+    } finally {
+      setActionOrderCode(null);
+    }
+  }
+
+  async function handleConfirmReceived(order) {
+    try {
+      setActionOrderCode(order.orderCode);
+      setPayError('');
+      setActionSuccess('');
+
+      const updatedOrder = await apiFetch(
+        `/api/orders/${order.orderCode}/confirm-received`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authToken}`
+          }
+        },
+        { timeoutMs: 60000, retries: 1 }
+      );
+
+      setOrders((prev) =>
+        prev.map((item) => (item.orderCode === order.orderCode ? updatedOrder : item))
+      );
+      setActionSuccess(`Thank you! Delivery receipt confirmed for order ${order.orderCode}.`);
+    } catch (err) {
+      setPayError(err.message || 'Could not confirm delivery receipt.');
+    } finally {
+      setActionOrderCode(null);
+    }
+  }
+
   function getEstimatedDeliveryDate(createdDateStr) {
     const d = createdDateStr ? new Date(createdDateStr) : new Date();
     d.setDate(d.getDate() + 4);
@@ -223,6 +295,12 @@ function MyOrdersModal({
           </div>
         )}
 
+        {actionSuccess && (
+          <div className="orders-action-success-banner">
+            ✅ {actionSuccess}
+          </div>
+        )}
+
         {loading ? (
           <div className="orders-loading">
             <div className="loading-spinner"></div>
@@ -247,8 +325,16 @@ function MyOrdersModal({
         ) : (
           <div className="orders-list">
             {orders.map((order) => {
-              const isPaid = order.paymentStatus === 'PAID';
+              const statusUpper = (order.orderStatus || '').toUpperCase();
+              const paymentUpper = (order.paymentStatus || '').toUpperCase();
+              const isPaid = paymentUpper === 'PAID';
+              const isRefunded = paymentUpper === 'REFUNDED';
+              const isCancelled = statusUpper === 'CANCELLED';
               const isCod = order.paymentMethod === 'COD';
+              const canCancel = ['AWAITING_PAYMENT', 'CONFIRMED', 'PROCESSING'].includes(statusUpper);
+              const canConfirmReceived =
+                ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(statusUpper) &&
+                !order.customerReceived;
               const isExpanded = activeTrackingCode === order.orderCode;
 
               return (
@@ -273,15 +359,37 @@ function MyOrdersModal({
                     </div>
 
                     <div className="order-badges">
-                      <span className="order-badge status">{order.orderStatus}</span>
-                      <span className={`order-badge method ${isPaid ? 'paid' : 'pending'}`}>
+                      <span className={`order-badge status ${isCancelled ? 'cancelled' : ''}`}>
+                        {order.orderStatus}
+                      </span>
+                      <span
+                        className={`order-badge method ${
+                          isPaid ? 'paid' : isRefunded ? 'refunded' : 'pending'
+                        }`}
+                      >
                         {order.paymentMethod} • {order.paymentStatus}
                       </span>
                     </div>
                   </div>
 
+                  {/* Refund / Cancellation Banner */}
+                  {isCancelled && (
+                    <div className={`order-refund-banner ${isRefunded ? 'refunded' : ''}`}>
+                      {isRefunded || Number(order.refundAmount || 0) > 0 ? (
+                        <span>
+                          💸 <strong>Refund Initiated: ₹{Number(order.refundAmount || order.totalAmount)}</strong>
+                          {order.refundId ? ` (Ref: ${order.refundId})` : ''} — Sent to your original payment method. Confirmation mailed to your email.
+                        </span>
+                      ) : (
+                        <span>
+                          ❌ Order cancelled before shipping. No online amount was charged.
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {/* Pending Payment Alert & Instant Pay Button */}
-                  {!isPaid && (
+                  {!isPaid && !isCancelled && !isRefunded && (
                     <div className="pending-payment-alert-box">
                       <div className="pending-text-col">
                         <span className="pending-title">
@@ -290,7 +398,7 @@ function MyOrdersModal({
                         <span className="pending-desc">
                           {isCod
                             ? `Amount due at doorstep: ₹${Number(order.totalAmount)}. You can also pay online right now!`
-                            : `Complete payment of ₹${Number(order.totalAmount)} with Razorpay to expedite dispatch.`}
+                            : `Complete payment of ₹${Number(order.totalAmount)} online to expedite dispatch.`}
                         </span>
                       </div>
                       <button
@@ -301,8 +409,49 @@ function MyOrdersModal({
                       >
                         {payingOrderCode === order.orderCode
                           ? 'OPENING GATEWAY...'
-                          : `⚡ PAY ₹${Number(order.totalAmount)} WITH RAZORPAY`}
+                          : `⚡ PAY ₹${Number(order.totalAmount)} ONLINE`}
                       </button>
+                    </div>
+                  )}
+
+                  {/* Customer Order Actions: Cancel before shipping OR Confirm Delivery Received */}
+                  {(canCancel || canConfirmReceived || order.customerReceived) && (
+                    <div className="customer-order-actions-row">
+                      {canCancel && (
+                        <button
+                          type="button"
+                          className="cancel-order-btn"
+                          onClick={() => handleCancelOrder(order)}
+                          disabled={actionOrderCode === order.orderCode}
+                        >
+                          {actionOrderCode === order.orderCode ? 'Cancelling...' : '✕ Cancel Order'}
+                        </button>
+                      )}
+
+                      {canConfirmReceived && (
+                        <button
+                          type="button"
+                          className="confirm-received-btn"
+                          onClick={() => handleConfirmReceived(order)}
+                          disabled={actionOrderCode === order.orderCode}
+                        >
+                          {actionOrderCode === order.orderCode
+                            ? 'Updating...'
+                            : '✅ I Have Received This Order'}
+                        </button>
+                      )}
+
+                      {order.customerReceived && (
+                        <span className="received-confirmed-pill">
+                          ✅ Order Received &amp; Confirmed
+                          {order.customerReceivedAt
+                            ? ` (${new Date(order.customerReceivedAt).toLocaleDateString('en-IN', {
+                                day: 'numeric',
+                                month: 'short'
+                              })})`
+                            : ''}
+                        </span>
+                      )}
                     </div>
                   )}
 

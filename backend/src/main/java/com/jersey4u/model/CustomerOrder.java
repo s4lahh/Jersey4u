@@ -65,6 +65,18 @@ public class CustomerOrder {
     @Column(length = 200)
     private String razorpaySignature;
 
+    @Column(precision = 10, scale = 2)
+    private BigDecimal refundAmount;
+
+    @Column(length = 80)
+    private String refundId;
+
+    private LocalDateTime cancelledAt;
+
+    private Boolean customerReceived = false;
+
+    private LocalDateTime customerReceivedAt;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderItem> items = new ArrayList<>();
 
@@ -226,5 +238,45 @@ public class CustomerOrder {
 
     public void setRazorpaySignature(String razorpaySignature) {
         this.razorpaySignature = razorpaySignature;
+    }
+
+    public BigDecimal getRefundAmount() {
+        return refundAmount;
+    }
+
+    public void setRefundAmount(BigDecimal refundAmount) {
+        this.refundAmount = refundAmount;
+    }
+
+    public String getRefundId() {
+        return refundId;
+    }
+
+    public void setRefundId(String refundId) {
+        this.refundId = refundId;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public void setCancelledAt(LocalDateTime cancelledAt) {
+        this.cancelledAt = cancelledAt;
+    }
+
+    public boolean isCustomerReceived() {
+        return Boolean.TRUE.equals(customerReceived);
+    }
+
+    public void setCustomerReceived(Boolean customerReceived) {
+        this.customerReceived = Boolean.TRUE.equals(customerReceived);
+    }
+
+    public LocalDateTime getCustomerReceivedAt() {
+        return customerReceivedAt;
+    }
+
+    public void setCustomerReceivedAt(LocalDateTime customerReceivedAt) {
+        this.customerReceivedAt = customerReceivedAt;
     }
 }

@@ -214,9 +214,10 @@ class OrderServiceTest {
         // WHEN: Admin changes status to SHIPPED
         CustomerOrder updated = orderService.updateOrderStatus("J4U-2026-77338", "SHIPPED");
 
-        // THEN: Status is updated to SHIPPED
+        // THEN: Status is updated to SHIPPED and status email is dispatched
         assertEquals("SHIPPED", updated.getOrderStatus());
         verify(orderRepository, times(1)).save(order);
+        verify(emailService, times(1)).sendOrderStatusUpdateEmail(eq(order), eq("SHIPPED"), anyString());
     }
 
     @Test
@@ -238,5 +239,68 @@ class OrderServiceTest {
         assertEquals("CONFIRMED", converted.getOrderStatus());
         verify(orderRepository, times(1)).save(pendingOrder);
         verify(emailService, times(1)).sendOrderConfirmationEmail(pendingOrder);
+    }
+
+    @Test
+    @DisplayName("Should allow customer to cancel paid order before shipping and record refund + send email")
+    void testCancelOrderByCustomer_PaidOrderBeforeShipping_RefundsAndEmails() {
+        CustomerOrder order = new CustomerOrder();
+        order.setOrderCode("J4U-2026-88123");
+        order.setCustomerEmail("fan@jersey4u.in");
+        order.setPaymentMethod("RAZORPAY");
+        order.setPaymentStatus("PAID");
+        order.setOrderStatus("PROCESSING");
+        order.setTotalAmount(new BigDecimal("998.00"));
+
+        when(orderRepository.findByOrderCode("J4U-2026-88123")).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(CustomerOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CustomerOrder cancelled = orderService.cancelOrderByCustomer("J4U-2026-88123", "fan@jersey4u.in", false);
+
+        assertEquals("CANCELLED", cancelled.getOrderStatus());
+        assertEquals("REFUNDED", cancelled.getPaymentStatus());
+        assertEquals(new BigDecimal("998.00"), cancelled.getRefundAmount());
+        assertNotNull(cancelled.getRefundId());
+        verify(emailService, times(1)).sendOrderCancellationRefundEmail(cancelled);
+    }
+
+    @Test
+    @DisplayName("Should prevent customer cancellation after order is already SHIPPED")
+    void testCancelOrderByCustomer_ThrowsWhenAlreadyShipped() {
+        CustomerOrder order = new CustomerOrder();
+        order.setOrderCode("J4U-2026-88124");
+        order.setCustomerEmail("fan@jersey4u.in");
+        order.setOrderStatus("SHIPPED");
+
+        when(orderRepository.findByOrderCode("J4U-2026-88124")).thenReturn(Optional.of(order));
+
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class,
+                () -> orderService.cancelOrderByCustomer("J4U-2026-88124", "fan@jersey4u.in", false)
+        );
+
+        assertTrue(ex.getMessage().contains("already been shipped"));
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Should mark customerReceived and promote COD order to PAID when customer confirms delivery")
+    void testConfirmOrderReceived_Success() {
+        CustomerOrder order = new CustomerOrder();
+        order.setOrderCode("J4U-2026-88125");
+        order.setCustomerEmail("fan@jersey4u.in");
+        order.setPaymentMethod("COD");
+        order.setPaymentStatus("PENDING_COD");
+        order.setOrderStatus("OUT_FOR_DELIVERY");
+
+        when(orderRepository.findByOrderCode("J4U-2026-88125")).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(CustomerOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CustomerOrder received = orderService.confirmOrderReceived("J4U-2026-88125", "fan@jersey4u.in");
+
+        assertTrue(received.isCustomerReceived());
+        assertNotNull(received.getCustomerReceivedAt());
+        assertEquals("DELIVERED", received.getOrderStatus());
+        assertEquals("PAID", received.getPaymentStatus());
     }
 }
