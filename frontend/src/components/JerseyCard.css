@@ -282,8 +282,12 @@
   .card-league-pill {
     top: 0.45rem;
     left: 0.45rem;
-    font-size: 0.62rem;
-    padding: 0.15rem 0.45rem;
+    max-width: calc(100% - 44px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.6rem;
+    padding: 0.15rem 0.42rem;
   }
 
   .card-wishlist-toggle {
