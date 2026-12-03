@@ -23,7 +23,8 @@
 .drawer-panel {
   width: 100%;
   max-width: 450px;
-  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
   background-color: #ffffff;
   border-left: 1px solid #e2e8f0;
   display: flex;
@@ -424,4 +425,26 @@
   font-size: 0.75rem;
   color: #64748b;
   font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  .drawer-panel {
+    max-width: 100%;
+  }
+
+  .drawer-header,
+  .drawer-footer {
+    padding: 0.9rem 1rem;
+  }
+
+  .cart-item-card {
+    grid-template-columns: 64px 1fr;
+    gap: 0.75rem;
+    padding: 0.7rem;
+  }
+
+  .cart-item-thumb {
+    width: 64px;
+    height: 64px;
+  }
 }

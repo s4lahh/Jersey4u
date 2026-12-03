@@ -286,7 +286,7 @@
     padding: 0.15rem 0.45rem;
   }
 
-  .card-wishlist-btn {
+  .card-wishlist-toggle {
     top: 0.45rem;
     right: 0.45rem;
     width: 28px;
@@ -294,29 +294,28 @@
     font-size: 0.8rem;
   }
 
-  .card-badge-row {
+  .card-custom-badge {
     bottom: 0.45rem;
     left: 0.45rem;
-  }
-
-  .card-spec-chip {
     font-size: 0.6rem;
     padding: 0.15rem 0.4rem;
   }
 
-  .card-content {
+  .card-meta-wrapper {
     padding: 0.65rem 0.55rem;
-    gap: 0.4rem;
+    gap: 0.3rem;
   }
 
-  .card-team-kicker {
+  .card-team-label {
     font-size: 0.62rem;
+    margin-bottom: 0.1rem;
   }
 
-  .card-title {
+  .card-product-name {
     font-size: 0.8rem;
     line-height: 1.25;
-    height: 2.5em;
+    min-height: 2.5em;
+    margin-bottom: 0.35rem;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -327,17 +326,19 @@
     gap: 0.3rem;
     flex-wrap: wrap;
     align-items: baseline;
+    margin-bottom: 0.45rem;
+    padding-bottom: 0.45rem;
   }
 
-  .card-current-price {
+  .card-price {
     font-size: 1rem;
   }
 
-  .card-original-price {
+  .card-old-price {
     font-size: 0.72rem;
   }
 
-  .card-discount-badge {
+  .card-discount-pill {
     font-size: 0.6rem;
     padding: 0.1rem 0.35rem;
   }

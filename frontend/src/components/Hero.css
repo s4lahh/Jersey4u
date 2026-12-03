@@ -381,8 +381,8 @@
     gap: 0.65rem;
   }
 
-  .hero-cta-group .hero-primary-btn,
-  .hero-cta-group .hero-secondary-btn {
+  .hero-cta-group .cta-primary,
+  .hero-cta-group .cta-secondary {
     width: 100%;
     padding: 0.8rem 1rem;
     font-size: 0.9rem;
@@ -437,7 +437,7 @@
     font-size: 0.75rem;
   }
 
-  .glass-action-row {
+  .glass-actions-row {
     gap: 0.4rem;
   }
 
