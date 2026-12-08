@@ -136,6 +136,23 @@
   margin-bottom: 1rem;
 }
 
+.auth-success-banner {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  margin-bottom: 1rem;
+}
+
+.forgot-link-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.15rem;
+}
+
 .otp-code-input {
   text-align: center;
   font-family: monospace;

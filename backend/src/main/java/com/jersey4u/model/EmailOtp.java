@@ -32,6 +32,9 @@ public class EmailOtp {
     @Column(nullable = false)
     private int attempts = 0;
 
+    @Column(length = 30)
+    private String purpose = "REGISTRATION";
+
     public EmailOtp() {
     }
 
@@ -97,5 +100,13 @@ public class EmailOtp {
 
     public void setAttempts(int attempts) {
         this.attempts = attempts;
+    }
+
+    public String getPurpose() {
+        return purpose;
+    }
+
+    public void setPurpose(String purpose) {
+        this.purpose = purpose;
     }
 }

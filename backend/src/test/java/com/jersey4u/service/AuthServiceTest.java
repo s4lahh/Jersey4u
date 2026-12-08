@@ -3,6 +3,7 @@ package com.jersey4u.service;
 import com.jersey4u.dto.AuthResponse;
 import com.jersey4u.dto.LoginRequest;
 import com.jersey4u.dto.RegisterRequest;
+import com.jersey4u.dto.ResetPasswordRequest;
 import com.jersey4u.dto.VerifyOtpRequest;
 import com.jersey4u.model.EmailOtp;
 import com.jersey4u.model.User;
@@ -174,5 +175,65 @@ class AuthServiceTest {
         assertEquals("fake-admin-jwt-token", response.getToken());
         assertEquals("ROLE_ADMIN", response.getRole());
         assertEquals("admin@jersey4u.in", response.getEmail());
+    }
+
+    @Test
+    @DisplayName("Should generate password reset OTP and send email for existing user")
+    void testSendPasswordResetOtp_Success() {
+        User existingUser = new User("Rayan Sheik", "rayan@jersey4u.in", "$2a$10$oldHash", "9876543210", "ROLE_CUSTOMER");
+
+        when(userRepository.findByEmailIgnoreCase("rayan@jersey4u.in")).thenReturn(Optional.of(existingUser));
+        when(emailOtpRepository.findByEmailIgnoreCase("rayan@jersey4u.in")).thenReturn(Optional.empty());
+        when(emailOtpRepository.save(any(EmailOtp.class))).thenAnswer(i -> i.getArgument(0));
+        when(emailService.sendPasswordResetOtpEmail(eq("rayan@jersey4u.in"), eq("Rayan Sheik"), anyString())).thenReturn(true);
+
+        authService.sendPasswordResetOtp("rayan@jersey4u.in");
+
+        verify(emailOtpRepository, times(1)).save(argThat(otp -> "PASSWORD_RESET".equals(otp.getPurpose())));
+        verify(emailService, times(1)).sendPasswordResetOtpEmail(eq("rayan@jersey4u.in"), eq("Rayan Sheik"), matches("\\d{6}"));
+    }
+
+    @Test
+    @DisplayName("Should verify reset OTP, encode new password, save user, and delete OTP record")
+    void testResetPasswordWithOtp_Success() {
+        EmailOtp otpRecord = new EmailOtp();
+        otpRecord.setEmail("rayan@jersey4u.in");
+        otpRecord.setOtpCode("654321");
+        otpRecord.setPurpose("PASSWORD_RESET");
+        otpRecord.setExpiresAt(LocalDateTime.now().plusMinutes(5));
+        otpRecord.setAttempts(0);
+
+        User existingUser = new User("Rayan Sheik", "rayan@jersey4u.in", "$2a$10$oldHash", "9876543210", "ROLE_CUSTOMER");
+
+        when(emailOtpRepository.findByEmailIgnoreCase("rayan@jersey4u.in")).thenReturn(Optional.of(otpRecord));
+        when(userRepository.findByEmailIgnoreCase("rayan@jersey4u.in")).thenReturn(Optional.of(existingUser));
+        when(passwordEncoder.encode("newPass123")).thenReturn("$2a$10$newEncodedHash");
+        when(userRepository.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
+
+        authService.resetPasswordWithOtp(new ResetPasswordRequest("rayan@jersey4u.in", "654321", "newPass123"));
+
+        assertEquals("$2a$10$newEncodedHash", existingUser.getPassword());
+        verify(userRepository, times(1)).save(existingUser);
+        verify(emailOtpRepository, times(1)).delete(otpRecord);
+    }
+
+    @Test
+    @DisplayName("Should reject password reset if OTP purpose does not match PASSWORD_RESET")
+    void testResetPasswordWithOtp_RejectsWrongPurpose() {
+        EmailOtp registrationOtp = new EmailOtp();
+        registrationOtp.setEmail("rayan@jersey4u.in");
+        registrationOtp.setOtpCode("654321");
+        registrationOtp.setPurpose("REGISTRATION");
+        registrationOtp.setExpiresAt(LocalDateTime.now().plusMinutes(5));
+
+        when(emailOtpRepository.findByEmailIgnoreCase("rayan@jersey4u.in")).thenReturn(Optional.of(registrationOtp));
+
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class,
+                () -> authService.resetPasswordWithOtp(new ResetPasswordRequest("rayan@jersey4u.in", "654321", "newPass123"))
+        );
+
+        assertTrue(ex.getMessage().contains("request a new verification code"));
+        verify(userRepository, never()).save(any());
     }
 }

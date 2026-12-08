@@ -3,6 +3,7 @@ package com.jersey4u.service;
 import com.jersey4u.dto.AuthResponse;
 import com.jersey4u.dto.LoginRequest;
 import com.jersey4u.dto.RegisterRequest;
+import com.jersey4u.dto.ResetPasswordRequest;
 import com.jersey4u.dto.VerifyOtpRequest;
 import com.jersey4u.model.EmailOtp;
 import com.jersey4u.model.User;
@@ -83,6 +84,7 @@ public class AuthService {
         otpRecord.setPendingName(request.getName().trim());
         otpRecord.setPendingPasswordHash(hashedPassword);
         otpRecord.setPendingPhone(phone);
+        otpRecord.setPurpose("REGISTRATION");
         otpRecord.setExpiresAt(LocalDateTime.now().plusMinutes(OTP_EXPIRY_MINUTES));
         otpRecord.setAttempts(0);
 
@@ -102,22 +104,105 @@ public class AuthService {
      */
     @Transactional
     public AuthResponse verifyRegistrationOtp(VerifyOtpRequest request) {
-        if (request.getEmail() == null || request.getEmail().trim().isEmpty()) {
+        if (request == null || request.getEmail() == null || request.getEmail().trim().isEmpty()) {
             throw new IllegalArgumentException("Email address is required.");
-        }
-        if (request.getOtp() == null || !request.getOtp().trim().matches("\\d{6}")) {
-            throw new IllegalArgumentException("Please enter the 6-digit verification code sent to your email.");
         }
 
         String normalizedEmail = request.getEmail().trim().toLowerCase();
-        String submittedOtp = request.getOtp().trim();
-
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new IllegalArgumentException("An account with this email already exists. Please sign in.");
         }
 
+        EmailOtp otpRecord = validateOtpRecord(normalizedEmail, request.getOtp(), "REGISTRATION");
+
+        User newUser = new User(
+                otpRecord.getPendingName(),
+                normalizedEmail,
+                otpRecord.getPendingPasswordHash(),
+                otpRecord.getPendingPhone(),
+                "ROLE_CUSTOMER"
+        );
+
+        User savedUser = userRepository.save(newUser);
+        emailOtpRepository.delete(otpRecord);
+
+        String token = jwtService.generateToken(savedUser.getEmail(), savedUser.getName(), savedUser.getRole());
+        return new AuthResponse(token, savedUser.getEmail(), savedUser.getName(), savedUser.getPhone(), savedUser.getRole());
+    }
+
+    /**
+     * Step 1 of Forgot Password: Sends a 6-digit verification code to an existing account's email.
+     */
+    @Transactional
+    public void sendPasswordResetOtp(String rawEmail) {
+        if (rawEmail == null || !rawEmail.trim().matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+            throw new IllegalArgumentException("Please enter a valid email address.");
+        }
+
+        String normalizedEmail = rawEmail.trim().toLowerCase();
+        User existingUser = userRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> new IllegalArgumentException("No account found with this email address."));
+
+        String otpCode = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+
+        EmailOtp otpRecord = emailOtpRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseGet(EmailOtp::new);
+
+        otpRecord.setEmail(normalizedEmail);
+        otpRecord.setOtpCode(otpCode);
+        otpRecord.setPendingName(existingUser.getName());
+        otpRecord.setPendingPasswordHash(existingUser.getPassword());
+        otpRecord.setPendingPhone(existingUser.getPhone() != null ? existingUser.getPhone() : "");
+        otpRecord.setPurpose("PASSWORD_RESET");
+        otpRecord.setExpiresAt(LocalDateTime.now().plusMinutes(OTP_EXPIRY_MINUTES));
+        otpRecord.setAttempts(0);
+
+        emailOtpRepository.save(otpRecord);
+
+        boolean delivered = emailService.sendPasswordResetOtpEmail(normalizedEmail, existingUser.getName(), otpCode);
+        if (!delivered) {
+            throw new IllegalStateException(
+                    "Password reset email could not be sent right now. Please try again in a moment."
+            );
+        }
+    }
+
+    /**
+     * Step 2 of Forgot Password: Verifies the 6-digit OTP and updates the user's hashed password.
+     */
+    @Transactional
+    public void resetPasswordWithOtp(ResetPasswordRequest request) {
+        if (request == null || request.getEmail() == null || request.getEmail().trim().isEmpty()) {
+            throw new IllegalArgumentException("Email address is required.");
+        }
+        if (request.getNewPassword() == null || request.getNewPassword().trim().length() < 6) {
+            throw new IllegalArgumentException("New password must be at least 6 characters long.");
+        }
+
+        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        EmailOtp otpRecord = validateOtpRecord(normalizedEmail, request.getOtp(), "PASSWORD_RESET");
+
+        User existingUser = userRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> new IllegalArgumentException("No account found with this email address."));
+
+        existingUser.setPassword(passwordEncoder.encode(request.getNewPassword().trim()));
+        userRepository.save(existingUser);
+        emailOtpRepository.delete(otpRecord);
+    }
+
+    private EmailOtp validateOtpRecord(String normalizedEmail, String rawOtp, String expectedPurpose) {
+        if (rawOtp == null || !rawOtp.trim().matches("\\d{6}")) {
+            throw new IllegalArgumentException("Please enter the 6-digit verification code sent to your email.");
+        }
+        String submittedOtp = rawOtp.trim();
+
         EmailOtp otpRecord = emailOtpRepository.findByEmailIgnoreCase(normalizedEmail)
                 .orElseThrow(() -> new IllegalArgumentException("No verification code found for this email. Please request a new code."));
+
+        String actualPurpose = otpRecord.getPurpose() != null ? otpRecord.getPurpose() : "REGISTRATION";
+        if (!expectedPurpose.equals(actualPurpose)) {
+            throw new IllegalArgumentException("Please request a new verification code for this action.");
+        }
 
         if (otpRecord.getExpiresAt().isBefore(LocalDateTime.now())) {
             emailOtpRepository.delete(otpRecord);
@@ -135,19 +220,7 @@ public class AuthService {
             throw new IllegalArgumentException("Invalid verification code. Please check your inbox and try again.");
         }
 
-        User newUser = new User(
-                otpRecord.getPendingName(),
-                normalizedEmail,
-                otpRecord.getPendingPasswordHash(),
-                otpRecord.getPendingPhone(),
-                "ROLE_CUSTOMER"
-        );
-
-        User savedUser = userRepository.save(newUser);
-        emailOtpRepository.delete(otpRecord);
-
-        String token = jwtService.generateToken(savedUser.getEmail(), savedUser.getName(), savedUser.getRole());
-        return new AuthResponse(token, savedUser.getEmail(), savedUser.getName(), savedUser.getPhone(), savedUser.getRole());
+        return otpRecord;
     }
 
     public AuthResponse login(LoginRequest request) {

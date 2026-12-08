@@ -3,6 +3,7 @@ package com.jersey4u.controller;
 import com.jersey4u.dto.AuthResponse;
 import com.jersey4u.dto.LoginRequest;
 import com.jersey4u.dto.RegisterRequest;
+import com.jersey4u.dto.ResetPasswordRequest;
 import com.jersey4u.dto.VerifyOtpRequest;
 import com.jersey4u.model.User;
 import com.jersey4u.service.AuthService;
@@ -47,6 +48,35 @@ public class AuthController {
         try {
             AuthResponse response = authService.verifyRegistrationOtp(request);
             return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @Operation(summary = "Send 6-digit email OTP to reset a forgotten password")
+    @PostMapping("/forgot-password/send-otp")
+    public ResponseEntity<?> sendPasswordResetOtp(@RequestBody Map<String, String> body) {
+        try {
+            String email = body != null ? body.get("email") : null;
+            authService.sendPasswordResetOtp(email);
+            return ResponseEntity.ok(Map.of(
+                    "message", "Password reset code sent to " + email.trim().toLowerCase()
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @Operation(summary = "Verify 6-digit OTP and reset user password")
+    @PostMapping("/forgot-password/reset")
+    public ResponseEntity<?> resetPasswordWithOtp(@RequestBody ResetPasswordRequest request) {
+        try {
+            authService.resetPasswordWithOtp(request);
+            return ResponseEntity.ok(Map.of(
+                    "message", "Password updated successfully! You can now sign in with your new password."
+            ));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
         }

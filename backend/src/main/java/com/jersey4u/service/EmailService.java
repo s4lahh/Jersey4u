@@ -80,6 +80,19 @@ public class EmailService {
     }
 
     /**
+     * Synchronous OTP email dispatch for forgotten password reset verification.
+     */
+    public boolean sendPasswordResetOtpEmail(String toEmail, String customerName, String otpCode) {
+        if (!hasText(toEmail) || !toEmail.contains("@")) {
+            return false;
+        }
+        String safeName = hasText(customerName) ? customerName.trim() : "Football Fan";
+        String subject = otpCode + " is your Jersey4U password reset code";
+        String htmlBody = buildPasswordResetOtpHtml(safeName, otpCode);
+        return dispatchEmail(toEmail.trim(), subject, htmlBody, "RESET-" + toEmail.trim(), "PASSWORD_RESET_OTP");
+    }
+
+    /**
      * Sends an HTML order confirmation receipt asynchronously (works for both Razorpay Paid and COD).
      */
     @Async
@@ -280,6 +293,34 @@ public class EmailService {
               </div>
               <p style='color:#64748b;font-size:12px;margin-top:16px;'>
                 If you didn&apos;t request this code, you can safely ignore this email.
+              </p>
+            </div>
+          </div>
+        </body>
+        </html>
+        """.formatted(escapeHtml(name), escapeHtml(otpCode));
+    }
+
+    private String buildPasswordResetOtpHtml(String name, String otpCode) {
+        return """
+        <!DOCTYPE html>
+        <html>
+        <body style='font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:24px;background-color:#f8fafc;color:#0f172a;'>
+          <div style='max-width:520px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(0,0,0,0.05);'>
+            <div style='background:#0f172a;color:#ffffff;padding:24px;text-align:center;'>
+              <h1 style='margin:0;font-size:22px;letter-spacing:1px;'>JERSEY4U</h1>
+              <p style='margin:6px 0 0;font-size:12px;color:#94a3b8;letter-spacing:2px;text-transform:uppercase;'>Password Reset Verification</p>
+            </div>
+            <div style='padding:28px;text-align:center;'>
+              <h2 style='margin-top:0;font-size:18px;'>Hi %s, reset your password</h2>
+              <p style='color:#475569;font-size:14px;line-height:1.5;'>
+                Use the 6-digit verification code below to set a new password for your Jersey4U account. This code expires in <strong>10 minutes</strong>.
+              </p>
+              <div style='margin:24px auto;display:inline-block;background:#f1f5f9;border:2px dashed #2563eb;border-radius:10px;padding:14px 28px;font-family:monospace;font-size:30px;font-weight:900;letter-spacing:8px;color:#0f172a;'>
+                %s
+              </div>
+              <p style='color:#64748b;font-size:12px;margin-top:16px;'>
+                If you didn&apos;t request a password reset, you can safely ignore this email and your password will remain unchanged.
               </p>
             </div>
           </div>
